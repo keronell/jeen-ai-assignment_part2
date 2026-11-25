@@ -12,3 +12,6 @@ langflow.db*
 *.mp4
 *.mov
 *.webm
+
+# Local working notes, not part of the submission
+NEXT-STEPS.md
