@@ -205,7 +205,7 @@ flows/                         Langflow flow export (JSON)
 sql/01_support_requests.sql    table and sample data from the assignment
 sql/02_readonly_role.sh        read-only role used by the Langflow SQL tool
 components/email/gmail_sender.py  custom Gmail Sender component (SMTP, demo redirect)
-components/support/final_reply.py  passes on only the Orchestrator's final answer (see below)
+components/support/final_reply.py  passes on only the Orchestrator's final answer (why: see its docstring)
 tests/                         tests for the custom components (SMTP mocked)
 requirements.txt               pinned Langflow and the PostgreSQL driver
 docker-compose.yml             PostgreSQL for the SQL tool
