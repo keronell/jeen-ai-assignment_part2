@@ -4,8 +4,12 @@ Used by the Response agent in Tool Mode. The tool arguments are ``to``, ``subjec
 the sender address, app password, mode and demo redirect come from Langflow Global Variables.
 
 Design choices:
-- It never raises to the agent. Every outcome is a single line of text that starts with
-  ``EMAIL_ACCEPTED:`` or ``EMAIL_FAILED:``, so the agent can report a failed send honestly.
+- It never raises to the agent. Every outcome is a single line of text, so the agent can report it
+  honestly:
+  - ``EMAIL_ACCEPTED:`` Gmail's SMTP server accepted the message.
+  - ``EMAIL_FAILED:`` it definitely was not sent (bad input, sign-in failure, or Gmail rejected it).
+  - ``EMAIL_UNCERTAIN:`` the connection was lost while sending, after Gmail may have received the
+    whole message. Retrying could send a duplicate, so it says to check the Sent folder first.
 - SMTP acceptance is not inbox delivery, so a success says "accepted", never "delivered".
 - Demo mode (the default) redirects every email to ``DEMO_REDIRECT_TO`` and puts the intended
   recipient in the subject. The sample customers use ``@example.com``, which never receives mail.
@@ -32,6 +36,7 @@ SMTP_TIMEOUT_SECONDS = 15
 
 ACCEPTED = "EMAIL_ACCEPTED"
 FAILED = "EMAIL_FAILED"
+UNCERTAIN = "EMAIL_UNCERTAIN"
 
 # Deliberately simple: one address, no display name, no whitespace or header-breaking characters.
 _ADDRESS_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
@@ -41,10 +46,23 @@ def _is_valid_address(address: str) -> bool:
     return bool(_ADDRESS_RE.fullmatch(address or ""))
 
 
+def _redact(text: str, secret: str) -> str:
+    # Gmail app passwords are 16 characters. Skipping very short values keeps a misconfigured
+    # one-letter password from masking parts of ordinary words.
+    return text.replace(secret, "***") if len(secret) >= 8 else text
+
+
 def _failed(reason: str, secret: str = "") -> str:
-    if secret:
-        reason = reason.replace(secret, "***")
-    return f"{FAILED}: {reason}; nothing was sent"
+    return f"{FAILED}: {_redact(reason, secret)}; nothing was sent"
+
+
+def _uncertain(to: str, subject: str, reason: str, secret: str = "") -> str:
+    reason = _redact(reason, secret)
+    return (
+        f"{UNCERTAIN}: the connection to {SMTP_HOST} was lost while sending ({reason}), so Gmail may have "
+        f'accepted the message for {to} subject="{subject}" or not; do not resend automatically, check '
+        f"the sender's Gmail Sent folder first"
+    )
 
 
 def _close_quietly(smtp) -> None:
@@ -122,28 +140,40 @@ def send_gmail(
     tls_context = ssl.create_default_context()
     smtp = None
     try:
-        smtp = smtp_factory(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS, context=tls_context)
-        smtp.login(sender, app_password)
-        refused = smtp.send_message(msg, from_addr=sender, to_addrs=[envelope_to])
-    except ssl.SSLCertVerificationError:
-        return _failed(f"could not verify the TLS certificate of {SMTP_HOST}")
-    except ssl.SSLError as e:
-        return _failed(f"TLS error with {SMTP_HOST}: {e.reason or type(e).__name__}")
-    except smtplib.SMTPAuthenticationError:
-        return _failed("Gmail rejected the sign-in; check GMAIL_ADDRESS and GMAIL_APP_PASSWORD")
-    except smtplib.SMTPRecipientsRefused:
-        return _failed(f"Gmail refused the recipient {envelope_to}")
-    except smtplib.SMTPSenderRefused:
-        return _failed(f"Gmail refused the sender {sender}")
-    except (TimeoutError, socket.timeout):
-        return _failed(f"timed out connecting to {SMTP_HOST}; try again later")
-    except smtplib.SMTPException as e:
-        return _failed(f"Gmail SMTP error: {type(e).__name__}: {e}", app_password)
-    except OSError as e:
-        return _failed(f"could not connect to {SMTP_HOST}: {e}", app_password)
+        # Phase 1: connect and sign in. Nothing has been handed to Gmail yet, so any failure here
+        # means nothing was sent.
+        try:
+            smtp = smtp_factory(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS, context=tls_context)
+            smtp.login(sender, app_password)
+        except ssl.SSLCertVerificationError:
+            return _failed(f"could not verify the TLS certificate of {SMTP_HOST}")
+        except ssl.SSLError as e:
+            return _failed(f"TLS error with {SMTP_HOST}: {e.reason or type(e).__name__}")
+        except smtplib.SMTPAuthenticationError:
+            return _failed("Gmail rejected the sign-in; check GMAIL_ADDRESS and GMAIL_APP_PASSWORD")
+        except (TimeoutError, socket.timeout):
+            return _failed(f"timed out connecting to {SMTP_HOST}; try again later")
+        except smtplib.SMTPException as e:
+            return _failed(f"Gmail SMTP error: {type(e).__name__}: {e}", app_password)
+        except OSError as e:
+            return _failed(f"could not connect to {SMTP_HOST}: {e}", app_password)
+
+        # Phase 2: send. A reply with an error code is a definite rejection. A lost connection or a
+        # timeout may come after Gmail received the whole message, so acceptance is unknown and a
+        # retry could send a duplicate.
+        try:
+            refused = smtp.send_message(msg, from_addr=sender, to_addrs=[envelope_to])
+        except smtplib.SMTPRecipientsRefused:
+            return _failed(f"Gmail refused the recipient {envelope_to}")
+        except smtplib.SMTPSenderRefused:
+            return _failed(f"Gmail refused the sender {sender}")
+        except smtplib.SMTPResponseException as e:
+            reply = e.smtp_error.decode(errors="replace") if isinstance(e.smtp_error, bytes) else str(e.smtp_error)
+            return _failed(f"Gmail rejected the message ({e.smtp_code} {reply})", app_password)
+        except (smtplib.SMTPException, OSError) as e:
+            return _uncertain(to, subject, f"{type(e).__name__}: {e}".rstrip(": "), app_password)
     finally:
-        # The outcome is decided by send_message. A failed QUIT after Gmail accepted the message must
-        # not turn into EMAIL_FAILED, or the agent could send the same email again.
+        # A failed QUIT after Gmail accepted the message must not change the outcome.
         _close_quietly(smtp)
 
     if refused:
@@ -160,8 +190,9 @@ class GmailSenderComponent(Component):
     display_name = "Gmail Sender"
     description = (
         "Sends one email to a customer through Gmail. Returns EMAIL_ACCEPTED when Gmail's SMTP server "
-        "accepted the message, or EMAIL_FAILED with the reason. Use only for an approved draft or an "
-        "explicit send request."
+        "accepted the message, EMAIL_FAILED with the reason when it was not sent, or EMAIL_UNCERTAIN when "
+        "the connection was lost mid-send (never resend automatically then). Use only for an approved draft "
+        "or an explicit send request."
     )
     documentation = "https://github.com/keronell/jeen-ai-assignment_part2"
     icon = "mail"

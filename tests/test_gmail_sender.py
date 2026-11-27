@@ -2,7 +2,9 @@
 
 import importlib.util
 import smtplib
+import socket
 import ssl
+import threading
 from pathlib import Path
 
 import pytest
@@ -172,13 +174,49 @@ def test_timeout_is_reported():
     assert result.startswith("EMAIL_FAILED: timed out connecting to smtp.gmail.com")
 
 
-def test_unexpected_smtp_error_never_echoes_the_password():
+def test_unexpected_login_error_never_echoes_the_password():
     error = smtplib.SMTPException(f"weird failure mentioning {PASSWORD.replace(' ', '')}")
-    result = call(smtp_factory=factory(send_error=error))
+    result = call(smtp_factory=factory(login_error=error))
 
     assert result.startswith("EMAIL_FAILED: Gmail SMTP error")
     assert "abcdefghijklmnop" not in result
     assert "***" in result
+
+
+def test_unexpected_send_error_never_echoes_the_password():
+    error = smtplib.SMTPException(f"weird failure mentioning {PASSWORD.replace(' ', '')}")
+    result = call(smtp_factory=factory(send_error=error))
+
+    assert result.startswith("EMAIL_UNCERTAIN:")
+    assert "abcdefghijklmnop" not in result
+    assert "***" in result
+
+
+@pytest.mark.parametrize(
+    "error",
+    [smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), TimeoutError("timed out"), ConnectionResetError()],
+)
+def test_connection_lost_during_send_is_uncertain_not_failed(error):
+    result = call(smtp_factory=factory(send_error=error))
+
+    assert result.startswith("EMAIL_UNCERTAIN:")
+    assert "may have accepted" in result
+    assert "do not resend" in result
+    assert "nothing was sent" not in result
+    assert "try again" not in result
+
+
+def test_server_rejecting_the_message_data_is_a_definite_failure():
+    error = smtplib.SMTPDataError(554, b"5.7.0 Message rejected")
+    result = call(smtp_factory=factory(send_error=error))
+
+    assert result.startswith("EMAIL_FAILED: Gmail rejected the message (554 5.7.0 Message rejected)")
+    assert result.endswith("nothing was sent")
+
+
+def test_timeout_during_login_is_still_a_definite_failure():
+    result = call(smtp_factory=factory(login_error=TimeoutError("timed out")))
+    assert result.startswith("EMAIL_FAILED: timed out connecting to smtp.gmail.com")
 
 
 def test_tls_certificate_and_hostname_are_verified():
@@ -214,3 +252,53 @@ def test_connection_is_closed_after_a_failed_login():
     call(smtp_factory=factory(login_error=error))
     smtp = FakeSMTP.instances[0]
     assert smtp.quit_called and smtp.closed
+
+
+class _DropAfterDataServer(threading.Thread):
+    """A real SMTP server on localhost that reads the full DATA payload, then hangs up without replying."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.received_data = b""
+
+    def run(self):
+        conn, _ = self.listener.accept()
+        self.listener.close()
+        with conn, conn.makefile("rb") as rfile:
+            conn.sendall(b"220 localhost ESMTP\r\n")
+            while line := rfile.readline():
+                command = line.strip().upper()
+                if command.startswith((b"EHLO", b"HELO")):
+                    conn.sendall(b"250-localhost\r\n250 AUTH PLAIN LOGIN\r\n")
+                elif command.startswith(b"AUTH"):
+                    conn.sendall(b"235 2.7.0 Accepted\r\n")
+                elif command.startswith((b"MAIL", b"RCPT")):
+                    conn.sendall(b"250 OK\r\n")
+                elif command == b"DATA":
+                    conn.sendall(b"354 Go ahead\r\n")
+                    while (data_line := rfile.readline()) not in (b".\r\n", b""):
+                        self.received_data += data_line
+                    return  # message fully received; drop the connection before the final reply
+
+
+def test_real_smtp_connection_dropped_after_data_is_uncertain():
+    server = _DropAfterDataServer()
+    server.start()
+
+    def local_plain_smtp(host, port, timeout=None, context=None):
+        return smtplib.SMTP("127.0.0.1", server.port, timeout=5)
+
+    result = call(smtp_factory=local_plain_smtp)
+    server.join(timeout=5)
+
+    assert b"Hello Emma" in server.received_data
+    assert result.startswith("EMAIL_UNCERTAIN:")
+    assert "nothing was sent" not in result
+
+
+def test_a_very_short_password_does_not_mask_ordinary_words():
+    error = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    result = call(app_password="x", smtp_factory=factory(send_error=error))
+    assert "unexpectedly" in result
