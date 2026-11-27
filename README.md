@@ -125,22 +125,33 @@ uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
 | `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
 | `LANGFLOW_COMPONENTS_PATH=components` | loads the custom **Gmail Sender** component ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) |
 | `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
-| `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the values below as Global Variables at startup |
+| `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the two secrets below as Credential variables at startup |
 
 #### Global Variables
 
-The flow reads every credential from a Global Variable, so the exported JSON contains none. Fill these in
-`.env` (they are imported at startup; empty values are skipped) or create them in
-**Settings → Global Variables**:
+The flow reads every credential and setting from a Global Variable, so the exported JSON contains none.
+Langflow 1.13 allows a **Credential** variable only in secret fields (API keys, passwords), so the values
+that go into ordinary text fields must be **Generic** variables:
 
-| Name | Value |
-|---|---|
-| `GOOGLE_API_KEY` | Gemini API key (_TODO: confirm the provider after the spike_) |
-| `SUPPORT_DB_URL` | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` |
-| `GMAIL_ADDRESS` | the Gmail account that sends email |
-| `GMAIL_APP_PASSWORD` | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) |
-| `EMAIL_MODE` | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient |
-| `DEMO_REDIRECT_TO` | the inbox that receives every email in demo mode |
+| Name | Type | Value | Set by |
+|---|---|---|---|
+| `GOOGLE_API_KEY` | Credential | Gemini API key (_TODO: confirm the provider after the spike_) | imported from `.env` at startup |
+| `GMAIL_APP_PASSWORD` | Credential | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) | imported from `.env` at startup |
+| `SUPPORT_DB_URL` | Generic | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` | `scripts/setup_global_variables.py` |
+| `GMAIL_ADDRESS` | Generic | the Gmail account that sends email | `scripts/setup_global_variables.py` |
+| `EMAIL_MODE` | Generic | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient | `scripts/setup_global_variables.py` |
+| `DEMO_REDIRECT_TO` | Generic | the inbox that receives every email in demo mode | `scripts/setup_global_variables.py` |
+
+Fill them all in `.env`, start Langflow, then create the Generic ones (safe to run again):
+
+```bash
+python scripts/setup_global_variables.py
+```
+
+Or create them by hand in **Settings → Global Variables** with the types above.
+
+`SUPPORT_DB_URL` is Generic because the built-in SQL Database component's URL field is a plain text field.
+Its password belongs to the local read-only role, and the exported flow stores only the variable name.
 
 Then import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_).
 
@@ -190,5 +201,6 @@ requirements.txt               pinned Langflow and the PostgreSQL driver
 docker-compose.yml             PostgreSQL for the SQL tool
 examples/http-post.md          calling the flow over HTTP
 scripts/check_flow_secrets.py  scan flow exports for secrets before committing
+scripts/setup_global_variables.py  create the Generic Global Variables from .env
 docs/screenshots/              screenshots used in this README
 ```
