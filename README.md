@@ -96,13 +96,16 @@ docker compose exec db bash /docker-entrypoint-initdb.d/02_readonly_role.sh
 Connection URL for the Langflow SQL tool (store it as the `SUPPORT_DB_URL` Global Variable):
 
 ```
-postgresql+psycopg://support_readonly:<SUPPORT_READONLY_PASSWORD>@127.0.0.1:5433/support_db
+postgresql+psycopg://support_readonly:<SUPPORT_READONLY_PASSWORD>@127.0.0.1:5433/support_db?connect_timeout=5
 ```
 
 - `postgresql+psycopg` uses the psycopg 3 driver, which Langflow does not install by default
   (`uv pip install "psycopg[binary]"`).
 - Use `127.0.0.1`, not `localhost`. On Windows `localhost` tries IPv6 `::1` first, which can stall
   because Docker publishes the port on `127.0.0.1` only.
+- `connect_timeout=5` makes a stopped database fail fast. Without it, psycopg on Windows can wait
+  indefinitely on a refused connection. With it, the SQL tool returns
+  `An error occurred while connecting to the database: …` to the agent within about 5 s.
 - Langflow's SSRF protection blocks local database hosts. Allow only this one with
   `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` (already in `.env.example`).
 - If Langflow runs in Docker, use `host.docker.internal` instead of `127.0.0.1` in both places.
@@ -137,7 +140,7 @@ that go into ordinary text fields must be **Generic** variables:
 |---|---|---|---|
 | `OPENAI_API_KEY` | Credential | OpenAI API key (used by all three agents) | imported from `.env` at startup |
 | `GMAIL_APP_PASSWORD` | Credential | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) | imported from `.env` at startup |
-| `SUPPORT_DB_URL` | Generic | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` | `scripts/setup_global_variables.py` |
+| `SUPPORT_DB_URL` | Generic | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db?connect_timeout=5` | `scripts/setup_global_variables.py` |
 | `GMAIL_ADDRESS` | Generic | the Gmail account that sends email | `scripts/setup_global_variables.py` |
 | `EMAIL_MODE` | Generic | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient | `scripts/setup_global_variables.py` |
 | `DEMO_REDIRECT_TO` | Generic | the inbox that receives every email in demo mode | `scripts/setup_global_variables.py` |
