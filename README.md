@@ -4,8 +4,8 @@ A Langflow multi-agent system that simulates a customer-support workflow. Three 
 responsibilities route each request dynamically, query a PostgreSQL `support_requests` table through
 an SQL tool, and send email through a Gmail tool, using only the agents and tools each request needs.
 
-> **Status:** the flow is built and tested (routing table below). Still to do: export the flow JSON,
-> a fresh-import check, screenshots and the video.
+> **Status:** done except the video. The flow is exported to [`flows/`](flows/), checked by importing it
+> into a fresh Langflow, and tested (routing table below). The screenshots come from that imported copy.
 
 ## Contents
 
@@ -26,16 +26,11 @@ an SQL tool, and send email through a Gmail tool, using only the agents and tool
 
 ## Architecture
 
-```
-Chat Input ─▶ Orchestrator ─▶ Final Reply ─▶ Chat Output
-                  │ tools
-       ┌──────────┴───────────┐
-Analysis Agent          Response Agent        (Agents in Tool Mode)
-       │ tools                │ tools
-  SQL Database           Gmail Sender
-```
+![Architecture: Chat Input → Orchestrator → Final Reply → Chat Output. The Orchestrator calls the Analysis Agent (tool: SQL Database) and the Response Agent (tool: Gmail Sender) as tools when needed.](docs/architecture.png)
 
-_TODO: screenshot of the flow (`docs/screenshots/`)._
+The flow in Langflow (imported from [`flows/support-multi-agent.json`](flows/support-multi-agent.json)):
+
+![The Support Multi-Agent flow in Langflow](docs/screenshots/01-flow.jpg)
 
 The **Orchestrator** calls the other two agents as tools. This is Langflow's
 [agents-as-tools](https://docs.langflow.org/agents-tools) pattern. Routing is the Orchestrator's own
@@ -283,7 +278,7 @@ uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
 | Setting | Purpose |
 |---|---|
 | `LANGFLOW_AUTO_LOGIN=false`, `LANGFLOW_SUPERUSER`, `LANGFLOW_SUPERUSER_PASSWORD` | the UI sign-in (auto-login is off by default since 1.13) |
-| `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
+| `LANGFLOW_CONFIG_DIR=.langflow`, `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` | keep Langflow's database and logs in this folder (gitignored). Without the second setting the database goes into Langflow's package folder. |
 | `LANGFLOW_COMPONENTS_PATH=components` | loads the custom components: **Gmail Sender** ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) and **Final Reply** ([`components/support/final_reply.py`](components/support/final_reply.py)) |
 | `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
 | `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the two secrets below as Credential variables at startup |
@@ -320,7 +315,8 @@ Or create them by hand in **Settings → Global Variables** with the types above
 `SUPPORT_DB_URL` is Generic because the built-in SQL Database component's URL field is a plain text field.
 Its password belongs to the local read-only role, and the exported flow stores only the variable name.
 
-Then import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_), or build the flow
+Then import [`flows/support-multi-agent.json`](flows/support-multi-agent.json) (the upload icon next to **Projects** on the
+Langflow home page, or drag the file onto the page), or build the flow
 from the prompt files (it is created or updated in place, with the endpoint name `support-multi-agent`):
 
 ```bash
@@ -337,15 +333,51 @@ python scripts/check_flow_secrets.py
 
 ### Playground
 
-_TODO: screenshot of a Playground run._
+Open the flow and click **Playground**. The demo conversation (the one used in the video):
+
+![Playground: a greeting, the open high-priority tickets as a table, and draft D1 for Emma Johnson](docs/screenshots/02-playground-draft.jpg)
+
+![Playground: "yes" sends D1 (Gmail accepted, demo inbox), Alice Green not found, "Send an email." asks who, goodbye](docs/screenshots/03-playground-send-and-errors.jpg)
+
+Final Reply sits between the Orchestrator and Chat Output (see [Architecture](#architecture)), so the
+Playground shows the final answer only, not the Orchestrator's intermediate tool steps. Those are in Traces.
 
 ### HTTP POST
 
-See [`examples/http-post.md`](examples/http-post.md). _TODO: paste a real request and response._
+```bash
+curl -s -X POST "http://127.0.0.1:7860/api/v1/run/support-multi-agent?stream=false"   -H "Content-Type: application/json" -H "x-api-key: $LANGFLOW_API_KEY"   -d '{"input_value": "Which high-priority requests are open?", "input_type": "chat",
+       "output_type": "chat", "session_id": "http-demo-1"}'   | jq -r '.outputs[0].outputs[0].results.message.text'
+```
+
+The reply text is at `outputs[0].outputs[0].results.message.text`. Reuse the same `session_id` across
+messages to keep the conversation. [`examples/http-post.md`](examples/http-post.md) has a real two-message
+run with the response, and a PowerShell version.
 
 ### Traces
 
-_TODO: where to find Langflow Traces, and screenshots of Tool Input / Tool Output._
+Every run, from the Playground or over HTTP, is recorded. Open the flow and click **Traces** (the
+activity icon in the left bar) to see **Flow Activity**, the list of runs with tokens and latency. Token
+counts already show the routing: about 2.4k tokens for a greeting (one LLM call) and 16k to 21k when the
+sub-agents run.
+
+![Flow Activity: the seven runs of the demo conversation with tokens and latency](docs/screenshots/04-traces-runs.jpg)
+
+Click a run for **Trace Details**. In the span tree, the sub-agents appear as the tool calls
+`analysis_agent` and `response_agent`; click one to see its **Tool Input** (the handoff) and **Tool
+Output** (its result). Traces label every Agent span "Agent" (the component type), whatever the node is
+called on the canvas. The Orchestrator is the "Agent" span with children; the two empty "Agent" spans
+(0 ms) are the sub-agents being prepared as tools.
+
+| What to look at | Screenshot |
+|---|---|
+| A greeting: only the Orchestrator's LLM call ran; SQL Database, Gmail Sender and the sub-agents show 0 ms | [10-trace-greeting-no-tools](docs/screenshots/10-trace-greeting-no-tools.jpg) |
+| A data question: `analysis_agent` → `run_sql_query` → `response_agent` in the span tree | [05-trace-data-question](docs/screenshots/05-trace-data-question.jpg) |
+| `analysis_agent` Tool Input = the handoff (`GOAL / USER_MESSAGE / CONTEXT / ALLOWED_TOOLS: SQL`), Tool Output = `STATUS: FOUND, TICKETS: …` | [06-trace-analysis-handoff](docs/screenshots/06-trace-analysis-handoff.jpg) |
+| `run_sql_query` Input = the SQL the Analysis agent wrote, Output = the rows | [07-trace-sql-query](docs/screenshots/07-trace-sql-query.jpg) |
+| `response_agent` Tool Input = the handoff with the analysis, Tool Output = the reply | [08-trace-response-handoff](docs/screenshots/08-trace-response-handoff.jpg) |
+| "Yes, send her the update.": `response_agent` → `send_email` with no `analysis_agent`; Input = to / subject / body, Output = `EMAIL_ACCEPTED … (redirected to the demo inbox)` | [09-trace-send-email](docs/screenshots/09-trace-send-email.jpg) |
+
+![Trace Details: the analysis_agent tool call with the handoff as Tool Input and the analysis as Tool Output](docs/screenshots/06-trace-analysis-handoff.jpg)
 
 ## Tests
 
@@ -403,11 +435,18 @@ Error cases, run by hand because they change the environment:
 
 ## Example conversation
 
-_TODO: the 6–7 message conversation used in the video, with which agents and tools ran for each message._
+The demo conversation, run in the Playground of the imported flow. It is also the `demo-video` session in
+[`tests/routing_cases.json`](tests/routing_cases.json), so it is checked on every routing run.
 
-| # | User message | Agents | Tools | Outcome |
+| # | Rep's message | Agents | Tools | Outcome |
 |---|---|---|---|---|
-| 1 | | | | |
+| 1 | "Hi, good morning!" | Orchestrator | none | Greeting and what it can do |
+| 2 | "Which high-priority requests are still open?" | Orchestrator → Analysis → Response | SQL | Table: #1 John Smith and #4 Emma Johnson, both Open; next step |
+| 3 | "Emma Johnson just wrote in: 'I still can't get into my account and I have a deadline today.' What should we do?" | Orchestrator → Analysis → Response | SQL | Urgent (locked out, deadline, repeat contact); proposes DRAFT D1 to emma@example.com; nothing sent |
+| 4 | "Yes, send her the update." | Orchestrator → Response | Gmail | Sends D1 unchanged ("her" resolved from memory; no new lookup); Gmail accepted it; demo inbox; `[D1: sent]` |
+| 5 | "What's the status of Alice Green's request?" | Orchestrator → Analysis → Response | SQL | Not found; asks for an email or ticket number |
+| 6 | "Send an email." | Orchestrator | none | Missing information: asks which customer |
+| 7 | "Thanks, that's all." | Orchestrator | none | Short goodbye |
 
 ## Video
 
@@ -432,5 +471,6 @@ scripts/setup_global_variables.py  create the Generic Global Variables from .env
 scripts/build_flow.py          build the flow in Langflow from prompts/*.md
 scripts/run_conversation.py    talk to the flow over HTTP; routing check from Traces
 prompts/                       the three agents' system prompts
+docs/architecture.png          architecture diagram
 docs/screenshots/              screenshots used in this README
 ```
