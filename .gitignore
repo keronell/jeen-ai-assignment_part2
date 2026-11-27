@@ -15,3 +15,6 @@ langflow.db*
 
 # Local working notes, not part of the submission
 NEXT-STEPS.md
+
+# Python tooling
+.pytest_cache/

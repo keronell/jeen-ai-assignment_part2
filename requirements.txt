@@ -1,0 +1,8 @@
+# Python environment for running the flow locally (Python 3.10 to 3.14; tested on 3.13).
+#   uv venv --python 3.13
+#   uv pip install -r requirements.txt
+langflow==1.13.4
+# PostgreSQL driver for the SQL Database component (SUPPORT_DB_URL uses postgresql+psycopg://)
+psycopg[binary]==3.3.9
+# Tests for the custom Gmail Sender component
+pytest

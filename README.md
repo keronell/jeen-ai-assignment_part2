@@ -72,28 +72,77 @@ _TODO: explain how the Orchestrator decides (prompt rules / router component)._
 
 ```bash
 cp .env.example .env        # Windows: Copy-Item .env.example .env
-# Edit .env and choose a POSTGRES_PASSWORD
+# Edit .env: choose POSTGRES_PASSWORD and SUPPORT_READONLY_PASSWORD
 docker compose up -d --wait
 ```
 
 This starts PostgreSQL 17 on `127.0.0.1:5433` (port 5433, so it does not clash with Part 1). On the
 first start it creates `support_requests` and inserts the five sample rows from
-[`sql/01_support_requests.sql`](sql/01_support_requests.sql). To reset to the sample data:
+[`sql/01_support_requests.sql`](sql/01_support_requests.sql), then creates the read-only role
+`support_readonly` with [`sql/02_readonly_role.sh`](sql/02_readonly_role.sh). To reset to the sample data:
 `docker compose down -v && docker compose up -d --wait`.
 
-Connection URL for the Langflow SQL tool (store it as a Global Variable):
+The Langflow SQL tool connects as `support_readonly`, which can only `SELECT` from `support_requests`
+(read-only transactions, 5 s statement timeout). Whatever SQL the Analysis agent writes, it cannot change
+data, so data safety does not rest on the prompt alone.
+
+If your database volume was created before this role existed, add the role without resetting the data:
+
+```bash
+docker compose up -d --wait   # picks up SUPPORT_READONLY_PASSWORD
+docker compose exec db bash /docker-entrypoint-initdb.d/02_readonly_role.sh
+```
+
+Connection URL for the Langflow SQL tool (store it as the `SUPPORT_DB_URL` Global Variable):
 
 ```
-postgresql://support:<password>@localhost:5433/support_db
+postgresql+psycopg://support_readonly:<SUPPORT_READONLY_PASSWORD>@127.0.0.1:5433/support_db
 ```
 
-If Langflow runs in Docker, use `host.docker.internal` instead of `localhost`.
+- `postgresql+psycopg` uses the psycopg 3 driver, which Langflow does not install by default
+  (`uv pip install "psycopg[binary]"`).
+- Use `127.0.0.1`, not `localhost`. On Windows `localhost` tries IPv6 `::1` first, which can stall
+  because Docker publishes the port on `127.0.0.1` only.
+- Langflow's SSRF protection blocks local database hosts. Allow only this one with
+  `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` (already in `.env.example`).
+- If Langflow runs in Docker, use `host.docker.internal` instead of `127.0.0.1` in both places.
 
 ### Langflow
 
-1. Start Langflow and open it in the browser.
-2. Create the Global Variables: _TODO: list the names, e.g. the LLM API key, `SUPPORT_DB_URL`, Gmail credentials_.
-3. Import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_).
+Tested with **Langflow 1.13.4** on Python 3.13, installed with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv venv --python 3.13
+uv pip install -r requirements.txt      # langflow==1.13.4 and the psycopg driver
+uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
+```
+
+`.env` (copied from [`.env.example`](.env.example)) configures Langflow:
+
+| Setting | Purpose |
+|---|---|
+| `LANGFLOW_AUTO_LOGIN=false`, `LANGFLOW_SUPERUSER`, `LANGFLOW_SUPERUSER_PASSWORD` | the UI sign-in (auto-login is off by default since 1.13) |
+| `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
+| `LANGFLOW_COMPONENTS_PATH=components` | loads the custom **Gmail Sender** component ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) |
+| `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
+| `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the values below as Global Variables at startup |
+
+#### Global Variables
+
+The flow reads every credential from a Global Variable, so the exported JSON contains none. Fill these in
+`.env` (they are imported at startup; empty values are skipped) or create them in
+**Settings → Global Variables**:
+
+| Name | Value |
+|---|---|
+| `GOOGLE_API_KEY` | Gemini API key (_TODO: confirm the provider after the spike_) |
+| `SUPPORT_DB_URL` | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` |
+| `GMAIL_ADDRESS` | the Gmail account that sends email |
+| `GMAIL_APP_PASSWORD` | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) |
+| `EMAIL_MODE` | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient |
+| `DEMO_REDIRECT_TO` | the inbox that receives every email in demo mode |
+
+Then import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_).
 
 Before committing a flow export, check it for secrets:
 
@@ -134,6 +183,10 @@ Input/Output, a Playground run, and a successful HTTP POST run._
 ```
 flows/                         Langflow flow export (JSON)
 sql/01_support_requests.sql    table and sample data from the assignment
+sql/02_readonly_role.sh        read-only role used by the Langflow SQL tool
+components/email/gmail_sender.py  custom Gmail Sender component (SMTP, demo redirect)
+tests/                         tests for the Gmail Sender (SMTP mocked)
+requirements.txt               pinned Langflow and the PostgreSQL driver
 docker-compose.yml             PostgreSQL for the SQL tool
 examples/http-post.md          calling the flow over HTTP
 scripts/check_flow_secrets.py  scan flow exports for secrets before committing
