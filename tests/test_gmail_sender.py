@@ -302,3 +302,13 @@ def test_a_very_short_password_does_not_mask_ordinary_words():
     error = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
     result = call(app_password="x", smtp_factory=factory(send_error=error))
     assert "unexpectedly" in result
+
+
+def test_disconnect_during_sign_in_points_at_the_credentials():
+    # Gmail sometimes drops the connection instead of answering 535 when the app password is wrong.
+    error = smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+    result = call(smtp_factory=factory(login_error=error))
+
+    assert result.startswith("EMAIL_FAILED: Gmail closed the connection during sign-in")
+    assert "GMAIL_APP_PASSWORD" in result
+    assert result.endswith("nothing was sent")

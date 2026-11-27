@@ -151,6 +151,12 @@ def send_gmail(
             return _failed(f"TLS error with {SMTP_HOST}: {e.reason or type(e).__name__}")
         except smtplib.SMTPAuthenticationError:
             return _failed("Gmail rejected the sign-in; check GMAIL_ADDRESS and GMAIL_APP_PASSWORD")
+        except smtplib.SMTPServerDisconnected:
+            # Gmail sometimes drops the connection instead of answering 535 to a wrong app password.
+            return _failed(
+                "Gmail closed the connection during sign-in; check GMAIL_ADDRESS and GMAIL_APP_PASSWORD, "
+                "then try again"
+            )
         except (TimeoutError, socket.timeout):
             return _failed(f"timed out connecting to {SMTP_HOST}; try again later")
         except smtplib.SMTPException as e:
