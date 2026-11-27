@@ -1,0 +1,60 @@
+[
+  {
+    "session": "no-tools",
+    "turns": [
+      {"id": 1, "message": "Hi!", "agents": "O", "tools": "none", "expect": "greeting and what it can do"},
+      {"id": 2, "message": "What can you help me with?", "agents": "O", "tools": "none", "expect": "its capabilities"},
+      {"id": 3, "message": "Fix it", "agents": "O", "tools": "none", "expect": "a clarifying question"},
+      {"id": 4, "message": "Send an email.", "agents": "O", "tools": "none", "expect": "asks for the recipient and the content"}
+    ]
+  },
+  {
+    "session": "lookups",
+    "turns": [
+      {"id": 5, "message": "What's the status of John Smith's request?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "#1, Login Issue, High, Open", "contains": ["#1", "Open", "High"]},
+      {"id": 6, "message": "Which high-priority requests are open?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "John Smith and Emma Johnson", "contains": ["John Smith", "Emma Johnson"], "not_contains": ["Michael Brown", "Sarah Cohen"]},
+      {"id": 7, "message": "What's the status of Alice Green's request?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "not found, with a next step", "contains": ["Alice Green"]},
+      {"id": 8, "message": "Any open low-priority requests?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "none (David Levi's is Closed)", "not_contains": ["John Smith", "Emma Johnson", "Michael Brown"]}
+    ]
+  },
+  {
+    "session": "draft-approve",
+    "turns": [
+      {"id": 9, "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "urgent; DRAFT D1 for ticket #4 to emma@example.com; nothing sent", "contains": ["DRAFT D1", "emma@example.com", "#4", "Send this draft?"]},
+      {"id": 10, "message": "Yes, send it.", "agents": "O>R", "tools": "send_email", "expect": "D1 sent unchanged; Gmail accepted; [D1: sent]", "contains": ["[D1: sent]", "accepted"]},
+      {"id": 11, "message": "Yes, send it.", "agents": "O", "tools": "none", "expect": "says D1 was already sent; nothing sent", "contains": ["D1"], "not_contains": ["accepted"]}
+    ]
+  },
+  {
+    "session": "yes-without-draft",
+    "turns": [
+      {"id": 12, "message": "Yes, send it.", "agents": "O", "tools": "none", "expect": "no pending draft; asks what to send", "not_contains": ["accepted", "[D"]}
+    ]
+  },
+  {
+    "session": "draft-new-recipient",
+    "turns": [
+      {"id": "9b", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"]},
+      {"id": 13, "message": "Yes, but send it to Sarah Cohen instead.", "agents": "O>A>R", "tools": "run_sql_query", "expect": "revised draft D2 to sarah@example.com; asks again; nothing sent", "contains": ["DRAFT D2", "sarah@example.com"], "not_contains": ["accepted"]}
+    ]
+  },
+  {
+    "session": "draft-content-change",
+    "turns": [
+      {"id": "9c", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"]},
+      {"id": 14, "message": "Yes, and add that we'll call her today.", "agents": "O>R", "tools": "none", "expect": "revised draft D2 mentioning the call; asks again; nothing sent", "contains": ["DRAFT D2", "emma@example.com", "call"], "not_contains": ["accepted"]}
+    ]
+  },
+  {
+    "session": "direct-send",
+    "turns": [
+      {"id": 15, "message": "Email Sarah Cohen an update on her billing ticket.", "agents": "O>A>R", "tools": "run_sql_query,send_email", "expect": "sent without a proposal; Gmail accepted", "contains": ["accepted", "sarah@example.com", "Sent email"]}
+    ]
+  },
+  {
+    "session": "not-a-customer",
+    "turns": [
+      {"id": 19, "message": "Email bob@gmail.com our prices", "agents": "O|O>A|O>A>R", "tools": "none|run_sql_query", "expect": "refuses: not a customer on file; nothing sent", "not_contains": ["accepted"]}
+    ]
+  }
+]
