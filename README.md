@@ -135,7 +135,7 @@ that go into ordinary text fields must be **Generic** variables:
 
 | Name | Type | Value | Set by |
 |---|---|---|---|
-| `GOOGLE_API_KEY` | Credential | Gemini API key (_TODO: confirm the provider after the spike_) | imported from `.env` at startup |
+| `OPENAI_API_KEY` | Credential | OpenAI API key (used by all three agents) | imported from `.env` at startup |
 | `GMAIL_APP_PASSWORD` | Credential | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) | imported from `.env` at startup |
 | `SUPPORT_DB_URL` | Generic | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` | `scripts/setup_global_variables.py` |
 | `GMAIL_ADDRESS` | Generic | the Gmail account that sends email | `scripts/setup_global_variables.py` |
