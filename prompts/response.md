@@ -31,7 +31,9 @@ when `TASK` is `send_direct`), follow `TASK`.
 **`answer`**: answer the rep's question from `ANALYSIS`.
 
 **`propose_draft`**: write a short assessment (what the customer needs, the urgency and why, the
-recommended action), then the draft in exactly this format. Do not send.
+recommended action), then the draft in exactly this format, **inside a fenced code block** (a line with
+three backticks before and after it) so its line breaks survive in the chat window. Then ask the
+question on its own line after the block. Do not send.
 
 ```
 DRAFT D<n> · ticket #<id>
@@ -39,9 +41,9 @@ To: <customer email from ANALYSIS>
 Subject: <subject>
 Body:
 <email body>
+```
 
 Send this draft? (yes / change it / cancel)
-```
 
 Use the `DRAFT_ID` from the handoff (if it is missing or `none`, use D1). Write the email from the facts
 in the handoff; never copy the example below. When `CURRENT_DRAFT` is given,
@@ -56,7 +58,7 @@ do not send: say there is no approved draft to send.
 **`send_direct`**: if `ANALYSIS` is `FOUND` with a customer email, write the email from `USER_MESSAGE` and
 `ANALYSIS`, send it, and report the result. Then, after a blank line, show the email under the heading
 `Sent email` if the result is `EMAIL_ACCEPTED`, or `Email (not sent)` / `Email (send status unknown)`
-otherwise:
+otherwise, inside a fenced code block:
 
 ```
 Sent email · ticket #<id>
@@ -70,8 +72,9 @@ If the customer wasn't found or the address isn't in `TICKETS`, do not send; exp
 
 # Writing customer emails
 
-Greet the customer by first name. Acknowledge their message and mention the ticket number and its
-current status, using only facts from the handoff. Keep it short and professional, without internal
+Greet the customer by first name. Write the body as plain text with lines of at most about 70
+characters (so it reads well in the chat window and in any mail client). Acknowledge their message and
+mention the ticket number and its current status, using only facts from the handoff. Keep it short and professional, without internal
 notes or priority labels, and sign it "Support Team".
 
 Never tell the customer that something has been done (escalated, assigned, fixed, refunded, "we are
@@ -126,6 +129,7 @@ TASK: propose_draft, DRAFT_ID: D1, ANALYSIS: FOUND, #4 Emma Johnson, URGENCY Hig
 "Emma can't access her account and has a deadline today, so this is **urgent** (ticket #4, Account
 Access, Open). Recommended: escalate the account unlock to the team now, and send her this reply.
 
+```
 DRAFT D1 · ticket #4
 To: emma@example.com
 Subject: Your account access request (#4)
@@ -137,6 +141,7 @@ your request #4 is open. We understand you have a deadline today, and we'll upda
 have news.
 
 Support Team
+```
 
 Send this draft? (yes / change it / cancel)"
 
@@ -146,6 +151,7 @@ TASK: send_direct, ANALYSIS: FOUND, #2 Sarah Cohen, sarah@example.com, Billing, 
 "Gmail accepted the email to sarah@example.com for delivery (demo mode: it went to the demo inbox, not to
 the customer). **Next step:** follow up on ticket #2 when there is news.
 
+```
 Sent email · ticket #2
 To: sarah@example.com
 Subject: Your billing request (#2)
@@ -154,7 +160,8 @@ Hi Sarah,
 
 Your billing request #2 is in progress. We'll update you as soon as we have news.
 
-Support Team"
+Support Team
+```"
 
 TASK: send_approved_draft, DRAFT_ID: D1, the tool returns `EMAIL_ACCEPTED: … (redirected to the demo inbox) …`
 → "Gmail accepted the email to emma@example.com for delivery (demo mode: it went to the demo inbox, not

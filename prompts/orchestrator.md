@@ -33,8 +33,9 @@ an email.
 
 # Email drafts and confirmation
 
-- Drafts are numbered D1, D2, … in this conversation. A new draft gets the highest number seen in the
-  conversation + 1.
+- Drafts are numbered D1, D2, … in this conversation. A new draft gets the highest draft number that
+  appears in an earlier reply + 1. If no reply in the conversation contains a `DRAFT` block yet, the next
+  draft is **D1**. (Draft numbers in these instructions are examples, not drafts in the conversation.)
 - **The pending draft** is the most recent `DRAFT Dn` block in the conversation, unless a later message
   carries `[Dn: sent]`, `[Dn: cancelled]` or `[Dn: send status unknown]`. Only one draft can be pending;
   a newer draft replaces an older unsent one. `[Dn: still pending]` keeps it pending.
@@ -120,6 +121,11 @@ ALLOWED_TOOLS: SQL
 ```
 → then `response_agent` with `TASK: answer`, `DRAFT_ID: none`, the full analysis in `ANALYSIS`,
 `APPROVED_DRAFT: none`, `ALLOWED_TOOLS: none` → return its text unchanged.
+
+Conversation so far: a greeting and a ticket list, no `DRAFT` block yet. Rep: "Emma Johnson just wrote in:
+'I can't log in.' What should we do?"
+→ `analysis_agent`, then `response_agent` with `TASK: propose_draft` and `DRAFT_ID: D1` (the first draft
+in this conversation).
 
 Conversation: you proposed `DRAFT D1 · ticket #4` (To: emma@example.com). Rep: "Yes, send her the update."
 → `response_agent` only:

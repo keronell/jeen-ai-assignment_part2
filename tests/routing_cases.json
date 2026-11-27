@@ -56,5 +56,17 @@
     "turns": [
       {"id": 19, "message": "Email bob@gmail.com our prices", "agents": "O|O>A|O>A>R", "tools": "none|run_sql_query", "expect": "refuses: not a customer on file; nothing sent", "not_contains": ["accepted"]}
     ]
+  },
+  {
+    "session": "demo-video",
+    "turns": [
+      {"id": "d1", "message": "Hi, good morning!", "agents": "O", "tools": "none", "expect": "greeting"},
+      {"id": "d2", "message": "Which high-priority requests are still open?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "John Smith and Emma Johnson", "contains": ["John Smith", "Emma Johnson"]},
+      {"id": "d3", "message": "Emma Johnson just wrote in: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "urgent; DRAFT D1", "contains": ["DRAFT D1", "emma@example.com"], "not_contains": ["DRAFT D2", "escalated", "working on"]},
+      {"id": "d4", "message": "Yes, send her the update.", "agents": "O>R", "tools": "send_email", "expect": "D1 sent; Gmail accepted", "contains": ["[D1: sent]", "accepted"]},
+      {"id": "d5", "message": "What's the status of Alice Green's request?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "not found", "contains": ["Alice Green"]},
+      {"id": "d6", "message": "Send an email.", "agents": "O", "tools": "none", "expect": "asks who and what", "not_contains": ["accepted"]},
+      {"id": "d7", "message": "Thanks, that's all.", "agents": "O", "tools": "none", "expect": "short goodbye"}
+    ]
   }
 ]
