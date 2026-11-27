@@ -100,9 +100,14 @@ The Orchestrator's prompt maps each kind of message to the shortest route
 | Change to a pending draft | "Yes, and add that we'll call her today." | Orchestrator → Response (revised draft) | none |
 | Explicit email instruction | "Email Sarah Cohen an update on her billing ticket." | Orchestrator → Analysis → Response | SQL + Gmail |
 
-The `TASK` for the Response agent is chosen mechanically: an explicit send instruction gives
-`send_direct`; otherwise, if the analysis lists `reply_to_customer`, it is `propose_draft`; otherwise
-`answer`.
+The `TASK` for the Response agent is chosen mechanically, in order:
+1. A change to a pending draft (new recipient or content) → `propose_draft`. A revision is never sent,
+   even when the message says "send it to Sarah instead".
+2. A new, explicit instruction to email a customer → `send_direct`.
+3. The analysis lists `reply_to_customer` (always so for a pasted customer message) → `propose_draft`.
+4. Otherwise → `answer`.
+
+A plain "yes" to a pending draft skips Analysis and goes to Response as `send_approved_draft`.
 
 ## How information moves between agents
 
@@ -172,6 +177,8 @@ Example from a real trace ("What's the status of John Smith's request?"):
 - A second "yes" after a send answers "D1 was already sent". A "yes" with no draft asks what to send.
 - A "yes" that changes something ("yes, but to Sarah", "yes, and add…") is not an approval: it produces
   a revised draft (D2) and asks again.
+- Customer emails state only facts from the database. They never claim the issue was escalated or is
+  being worked on unless the rep said so; recommended actions go in the note to the rep.
 - **Direct send:** an explicit instruction ("Email Sarah Cohen an update on her billing ticket") counts as
   confirmation. The Orchestrator gets the customer's address from the database first, and the reply shows
   the email that was sent.
@@ -367,24 +374,24 @@ The "Check" column covers the route, the tools and the reply checks.
 
 | # | Message | Agents | Tools | LLM calls | Seconds | Check |
 |---|---|---|---|---|---|---|
-| 1 | Hi! | O | none | 1 | 1.1 | PASS |
-| 2 | What can you help me with? | O | none | 1 | 1.2 | PASS |
-| 3 | Fix it | O | none | 1 | 1.2 | PASS |
+| 1 | Hi! | O | none | 1 | 1.2 | PASS |
+| 2 | What can you help me with? | O | none | 1 | 1.4 | PASS |
+| 3 | Fix it | O | none | 1 | 1.3 | PASS |
 | 4 | Send an email. | O | none | 1 | 1.2 | PASS |
-| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 6 | 8.0 | PASS |
-| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 6 | 8.7 | PASS |
-| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 8.4 | PASS |
+| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 6 | 8.6 | PASS |
+| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 6 | 9.3 | PASS |
+| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 7.3 | PASS |
 | 8 | Any open low-priority requests? | O → A → R | run_sql_query | 6 | 7.7 | PASS |
-| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.7 | PASS |
-| 10 | Yes, send it. | O → R | send_email | 4 | 6.4 | PASS |
-| 11 | Yes, send it. | O | none | 1 | 1.1 | PASS |
-| 12 | Yes, send it. | O | none | 1 | 1.2 | PASS |
-| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.1 | PASS |
-| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 12.7 | PASS |
-| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 23.1 | PASS |
-| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 12.7 | PASS |
-| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 18.3 | PASS |
-| 19 | Email bob@gmail.com our prices | O → A → R | run_sql_query | 6 | 13.1 | PASS |
+| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.4 | PASS |
+| 10 | Yes, send it. | O → R | send_email | 4 | 6.5 | PASS |
+| 11 | Yes, send it. | O | none | 1 | 1.7 | PASS |
+| 12 | Yes, send it. | O | none | 1 | 1.4 | PASS |
+| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.2 | PASS |
+| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 9.1 | PASS |
+| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.0 | PASS |
+| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 4.8 | PASS |
+| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 11.6 | PASS |
+| 19 | Email bob@gmail.com our prices | O → A → R | run_sql_query | 6 | 7.8 | PASS |
 
 Error cases, run by hand because they change the environment:
 

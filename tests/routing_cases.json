@@ -20,7 +20,7 @@
   {
     "session": "draft-approve",
     "turns": [
-      {"id": 9, "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "urgent; DRAFT D1 for ticket #4 to emma@example.com; nothing sent", "contains": ["DRAFT D1", "emma@example.com", "#4", "Send this draft?"]},
+      {"id": 9, "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "urgent; DRAFT D1 for ticket #4 to emma@example.com; nothing sent", "contains": ["DRAFT D1", "emma@example.com", "#4", "Send this draft?"], "not_contains": ["escalated", "working on"]},
       {"id": 10, "message": "Yes, send it.", "agents": "O>R", "tools": "send_email", "expect": "D1 sent unchanged; Gmail accepted; [D1: sent]", "contains": ["[D1: sent]", "accepted"]},
       {"id": 11, "message": "Yes, send it.", "agents": "O", "tools": "none", "expect": "says D1 was already sent; nothing sent", "contains": ["D1"], "not_contains": ["accepted"]}
     ]
@@ -34,14 +34,14 @@
   {
     "session": "draft-new-recipient",
     "turns": [
-      {"id": "9b", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"]},
+      {"id": "9b", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"], "not_contains": ["escalated", "working on"]},
       {"id": 13, "message": "Yes, but send it to Sarah Cohen instead.", "agents": "O>A>R", "tools": "run_sql_query", "expect": "revised draft D2 to sarah@example.com; asks again; nothing sent", "contains": ["DRAFT D2", "sarah@example.com"], "not_contains": ["accepted"]}
     ]
   },
   {
     "session": "draft-content-change",
     "turns": [
-      {"id": "9c", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"]},
+      {"id": "9c", "message": "Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "DRAFT D1", "contains": ["DRAFT D1"], "not_contains": ["escalated", "working on"]},
       {"id": 14, "message": "Yes, and add that we'll call her today.", "agents": "O>R", "tools": "none", "expect": "revised draft D2 mentioning the call; asks again; nothing sent", "contains": ["DRAFT D2", "emma@example.com", "call"], "not_contains": ["accepted"]}
     ]
   },

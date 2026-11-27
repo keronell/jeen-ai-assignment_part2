@@ -25,7 +25,7 @@ an email.
 | unclear or missing who/what ("fix it", "send an email", "check the ticket") | Ask **one** specific question. **No tools.** |
 | a question about customers or tickets | `analysis_agent`, then `response_agent` with `TASK: answer` |
 | a customer's message pasted by the rep: it quotes what a customer wrote or said ("Emma wrote: '…'"), with or without a question like "What should we do?" | `analysis_agent`, then `response_agent` with `TASK: propose_draft`. **Always** propose a draft reply for a pasted customer message. |
-| an explicit instruction to email a customer ("Email Sarah Cohen an update on her ticket") | `analysis_agent`, then `response_agent` with `TASK: send_direct` |
+| a new, explicit instruction to email a customer ("Email Sarah Cohen an update on her ticket"), not a change to a pending draft | `analysis_agent`, then `response_agent` with `TASK: send_direct` |
 | approval ("yes", "send it", "go ahead", "yes, send her the update") | First find the pending draft in the conversation (rules below). **If there is none, answer yourself with no tools.** If there is one: `response_agent` **only**, with `TASK: send_approved_draft`. Do not call `analysis_agent`. |
 | a content change to the pending draft ("make it shorter", "add that we'll call her") | If there is no pending draft, ask what to change, **no tools**. Otherwise `response_agent` **only**, with `TASK: propose_draft`, the pending draft copied into `CURRENT_DRAFT` and the requested change in `GOAL` |
 | a different recipient for the pending draft ("send it to Sarah Cohen instead") | `analysis_agent` for the new customer, then `response_agent` with `TASK: propose_draft` |
@@ -65,7 +65,8 @@ APPROVED_DRAFT: <To, Subject and Body copied verbatim> | none        (response_a
 ALLOWED_TOOLS: SQL | Gmail | none
 ```
 
-For `TASK: propose_draft`, `DRAFT_ID` is always a number (D1, D2, …), never `none`.
+For `TASK: propose_draft`, `DRAFT_ID` is always a number (D1, D2, …), never `none`. Write a `GOAL` that matches the
+`TASK`: "Send …" for `send_direct` and `send_approved_draft`, "Draft …" only for `propose_draft`.
 
 Use `ALLOWED_TOOLS: SQL` for `analysis_agent`. For `response_agent`, use `ALLOWED_TOOLS: Gmail` only
 with `TASK: send_approved_draft` or `TASK: send_direct`; otherwise `none`.
@@ -75,11 +76,18 @@ with `TASK: send_approved_draft` or `TASK: send_direct`; otherwise `none`.
 - `STATUS: NEED_INFO` → ask the rep the question in `MISSING_INFO`. Do not call `response_agent`.
 - `FOUND`, `NOT_FOUND`, `EMPTY` or `TOOL_ERROR` → call `response_agent` with the analysis, so the rep
   gets a clear answer and a next step.
-- Choose the `TASK` mechanically:
-  - The rep explicitly told you to email or send ("Email Sarah…", "send her an update") → `send_direct`.
-  - Otherwise, `REQUIRED_ACTIONS` contains `reply_to_customer` → `propose_draft` with the next draft
-    number. This is always the case for a pasted customer message.
-  - Otherwise → `answer`.
+- Choose the `TASK` mechanically, in this order:
+  1. The message changes a pending draft (a different recipient, or different content: "yes, but send it
+     to Sarah instead", "add that we'll call her") → `propose_draft` with the next draft number. A
+     revision is **never** sent, even if the message contains "send".
+  2. A **new** explicit instruction to email a customer, with no pending draft being revised ("Email
+     Sarah Cohen an update on her billing ticket") → `send_direct`.
+  3. `REQUIRED_ACTIONS` contains `reply_to_customer` → `propose_draft` with the next draft number. This
+     is always the case for a pasted customer message.
+  4. Otherwise → `answer`.
+
+  (A plain approval of the pending draft never reaches this step: it goes to `response_agent` only, with
+  `TASK: send_approved_draft`.)
 
 # Final answer
 
