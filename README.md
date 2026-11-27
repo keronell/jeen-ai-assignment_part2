@@ -126,9 +126,15 @@ uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
 |---|---|
 | `LANGFLOW_AUTO_LOGIN=false`, `LANGFLOW_SUPERUSER`, `LANGFLOW_SUPERUSER_PASSWORD` | the UI sign-in (auto-login is off by default since 1.13) |
 | `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
-| `LANGFLOW_COMPONENTS_PATH=components` | loads the custom **Gmail Sender** component ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) |
+| `LANGFLOW_COMPONENTS_PATH=components` | loads the custom components: **Gmail Sender** ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) and **Final Reply** ([`components/support/final_reply.py`](components/support/final_reply.py)) |
 | `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
 | `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the two secrets below as Credential variables at startup |
+
+#### Model
+
+All three agents use OpenAI **`gpt-5.4-mini`**. It is cheap, takes about 1 to 2 s per call and follows the handoff
+format reliably. Langflow lists only a few OpenAI models by default. If `gpt-5.4-mini` is missing from an
+Agent's model list, enable it in **Settings → Model Providers → OpenAI**.
 
 #### Global Variables
 
@@ -199,7 +205,8 @@ flows/                         Langflow flow export (JSON)
 sql/01_support_requests.sql    table and sample data from the assignment
 sql/02_readonly_role.sh        read-only role used by the Langflow SQL tool
 components/email/gmail_sender.py  custom Gmail Sender component (SMTP, demo redirect)
-tests/                         tests for the Gmail Sender (SMTP mocked)
+components/support/final_reply.py  passes on only the Orchestrator's final answer (see below)
+tests/                         tests for the custom components (SMTP mocked)
 requirements.txt               pinned Langflow and the PostgreSQL driver
 docker-compose.yml             PostgreSQL for the SQL tool
 examples/http-post.md          calling the flow over HTTP
