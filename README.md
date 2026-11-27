@@ -154,7 +154,7 @@ that go into ordinary text fields must be **Generic** variables:
 Fill them all in `.env`, start Langflow, then create the Generic ones (safe to run again):
 
 ```bash
-python scripts/setup_global_variables.py
+uv run python scripts/setup_global_variables.py
 ```
 
 Or create them by hand in **Settings → Global Variables** with the types above.

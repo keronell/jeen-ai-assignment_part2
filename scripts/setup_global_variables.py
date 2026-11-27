@@ -9,11 +9,11 @@ address, mode and redirect), so they must be *Generic* variables:
 
 The secrets (GOOGLE_API_KEY, GMAIL_APP_PASSWORD) stay Credential variables imported from .env.
 
-Usage, with Langflow running:
-    python scripts/setup_global_variables.py [--env-file .env] [--url http://127.0.0.1:7860]
+Usage, with Langflow running (in the Python environment that has Langflow):
+    uv run python scripts/setup_global_variables.py [--env-file .env] [--url http://127.0.0.1:7860]
 
-It signs in with LANGFLOW_SUPERUSER / LANGFLOW_SUPERUSER_PASSWORD from the env file and is safe to
-run again. Values are never printed.
+It reads the env file with python-dotenv, like `langflow run --env-file`, signs in with
+LANGFLOW_SUPERUSER / LANGFLOW_SUPERUSER_PASSWORD and is safe to run again. Values are never printed.
 """
 
 from __future__ import annotations
@@ -31,13 +31,19 @@ OPTIONAL = {"DEMO_REDIRECT_TO"}  # only required in demo mode
 
 
 def read_env(path: Path) -> dict[str, str]:
-    values = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            key, value = line.split("=", 1)
-            values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
+    """Read the env file with python-dotenv, the parser `langflow run --env-file` uses.
+
+    Same quoting, escapes and inline-comment rules, so the script signs in and stores exactly the
+    values Langflow loads.
+    """
+    try:
+        from dotenv import dotenv_values
+    except ImportError:
+        raise SystemExit(
+            "python-dotenv is missing. Run this with the Python environment that has Langflow:\n"
+            "  uv run python scripts/setup_global_variables.py"
+        ) from None
+    return {key: value or "" for key, value in dotenv_values(path, encoding="utf-8").items()}
 
 
 class Langflow:
