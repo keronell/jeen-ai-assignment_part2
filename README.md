@@ -96,13 +96,16 @@ docker compose exec db bash /docker-entrypoint-initdb.d/02_readonly_role.sh
 Connection URL for the Langflow SQL tool (store it as the `SUPPORT_DB_URL` Global Variable):
 
 ```
-postgresql+psycopg://support_readonly:<SUPPORT_READONLY_PASSWORD>@127.0.0.1:5433/support_db
+postgresql+psycopg://support_readonly:<SUPPORT_READONLY_PASSWORD>@127.0.0.1:5433/support_db?connect_timeout=5
 ```
 
 - `postgresql+psycopg` uses the psycopg 3 driver, which Langflow does not install by default
   (`uv pip install "psycopg[binary]"`).
 - Use `127.0.0.1`, not `localhost`. On Windows `localhost` tries IPv6 `::1` first, which can stall
   because Docker publishes the port on `127.0.0.1` only.
+- `connect_timeout=5` makes a stopped database fail fast. Without it, psycopg on Windows can wait
+  indefinitely on a refused connection. With it, the SQL tool returns
+  `An error occurred while connecting to the database: …` to the agent within about 5 s.
 - Langflow's SSRF protection blocks local database hosts. Allow only this one with
   `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` (already in `.env.example`).
 - If Langflow runs in Docker, use `host.docker.internal` instead of `127.0.0.1` in both places.
@@ -123,24 +126,41 @@ uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
 |---|---|
 | `LANGFLOW_AUTO_LOGIN=false`, `LANGFLOW_SUPERUSER`, `LANGFLOW_SUPERUSER_PASSWORD` | the UI sign-in (auto-login is off by default since 1.13) |
 | `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
-| `LANGFLOW_COMPONENTS_PATH=components` | loads the custom **Gmail Sender** component ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) |
+| `LANGFLOW_COMPONENTS_PATH=components` | loads the custom components: **Gmail Sender** ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) and **Final Reply** ([`components/support/final_reply.py`](components/support/final_reply.py)) |
 | `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
-| `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the values below as Global Variables at startup |
+| `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the two secrets below as Credential variables at startup |
+
+#### Model
+
+All three agents use OpenAI **`gpt-5.4-mini`**. It is cheap, takes about 1 to 2 s per call and follows the handoff
+format reliably. Langflow lists only a few OpenAI models by default. If `gpt-5.4-mini` is missing from an
+Agent's model list, enable it in **Settings → Model Providers → OpenAI**.
 
 #### Global Variables
 
-The flow reads every credential from a Global Variable, so the exported JSON contains none. Fill these in
-`.env` (they are imported at startup; empty values are skipped) or create them in
-**Settings → Global Variables**:
+The flow reads every credential and setting from a Global Variable, so the exported JSON contains none.
+Langflow 1.13 allows a **Credential** variable only in secret fields (API keys, passwords), so the values
+that go into ordinary text fields must be **Generic** variables:
 
-| Name | Value |
-|---|---|
-| `GOOGLE_API_KEY` | Gemini API key (_TODO: confirm the provider after the spike_) |
-| `SUPPORT_DB_URL` | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db` |
-| `GMAIL_ADDRESS` | the Gmail account that sends email |
-| `GMAIL_APP_PASSWORD` | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) |
-| `EMAIL_MODE` | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient |
-| `DEMO_REDIRECT_TO` | the inbox that receives every email in demo mode |
+| Name | Type | Value | Set by |
+|---|---|---|---|
+| `OPENAI_API_KEY` | Credential | OpenAI API key (used by all three agents) | imported from `.env` at startup |
+| `GMAIL_APP_PASSWORD` | Credential | a 16-character [Google app password](https://myaccount.google.com/apppasswords) (needs 2-Step Verification) | imported from `.env` at startup |
+| `SUPPORT_DB_URL` | Generic | `postgresql+psycopg://support_readonly:<password>@127.0.0.1:5433/support_db?connect_timeout=5` | `scripts/setup_global_variables.py` |
+| `GMAIL_ADDRESS` | Generic | the Gmail account that sends email | `scripts/setup_global_variables.py` |
+| `EMAIL_MODE` | Generic | `demo` (default): every email goes to `DEMO_REDIRECT_TO`; `live`: the real recipient | `scripts/setup_global_variables.py` |
+| `DEMO_REDIRECT_TO` | Generic | the inbox that receives every email in demo mode | `scripts/setup_global_variables.py` |
+
+Fill them all in `.env`, start Langflow, then create the Generic ones (safe to run again):
+
+```bash
+uv run python scripts/setup_global_variables.py
+```
+
+Or create them by hand in **Settings → Global Variables** with the types above.
+
+`SUPPORT_DB_URL` is Generic because the built-in SQL Database component's URL field is a plain text field.
+Its password belongs to the local read-only role, and the exported flow stores only the variable name.
 
 Then import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_).
 
@@ -185,10 +205,12 @@ flows/                         Langflow flow export (JSON)
 sql/01_support_requests.sql    table and sample data from the assignment
 sql/02_readonly_role.sh        read-only role used by the Langflow SQL tool
 components/email/gmail_sender.py  custom Gmail Sender component (SMTP, demo redirect)
-tests/                         tests for the Gmail Sender (SMTP mocked)
+components/support/final_reply.py  passes on only the Orchestrator's final answer (why: see its docstring)
+tests/                         tests for the custom components (SMTP mocked)
 requirements.txt               pinned Langflow and the PostgreSQL driver
 docker-compose.yml             PostgreSQL for the SQL tool
 examples/http-post.md          calling the flow over HTTP
 scripts/check_flow_secrets.py  scan flow exports for secrets before committing
+scripts/setup_global_variables.py  create the Generic Global Variables from .env
 docs/screenshots/              screenshots used in this README
 ```
