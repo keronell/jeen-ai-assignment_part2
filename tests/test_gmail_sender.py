@@ -2,6 +2,7 @@
 
 import importlib.util
 import smtplib
+import ssl
 from pathlib import Path
 
 import pytest
@@ -20,18 +21,24 @@ class FakeSMTP:
 
     instances: list["FakeSMTP"] = []
 
-    def __init__(self, host, port, timeout=None, *, login_error=None, send_error=None, refused=None):
-        self.host, self.port, self.timeout = host, port, timeout
+    def __init__(
+        self, host, port, timeout=None, context=None, *, login_error=None, send_error=None, refused=None, quit_error=None
+    ):
+        self.host, self.port, self.timeout, self.context = host, port, timeout, context
         self.login_error, self.send_error, self.refused = login_error, send_error, refused or {}
+        self.quit_error = quit_error
         self.logged_in_as = None
         self.sent = []
+        self.quit_called = self.closed = False
         FakeSMTP.instances.append(self)
 
-    def __enter__(self):
-        return self
+    def quit(self):
+        self.quit_called = True
+        if self.quit_error:
+            raise self.quit_error
 
-    def __exit__(self, *exc):
-        return False
+    def close(self):
+        self.closed = True
 
     def login(self, user, password):
         if self.login_error:
@@ -51,7 +58,7 @@ def _reset():
 
 
 def factory(**kwargs):
-    return lambda host, port, timeout=None: FakeSMTP(host, port, timeout, **kwargs)
+    return lambda host, port, timeout=None, context=None: FakeSMTP(host, port, timeout, context, **kwargs)
 
 
 def call(smtp_factory=None, **overrides):
@@ -158,7 +165,7 @@ def test_partially_refused_send_is_a_failure():
 
 
 def test_timeout_is_reported():
-    def timing_out(host, port, timeout=None):
+    def timing_out(host, port, timeout=None, context=None):
         raise TimeoutError("timed out")
 
     result = call(smtp_factory=timing_out)
@@ -172,3 +179,38 @@ def test_unexpected_smtp_error_never_echoes_the_password():
     assert result.startswith("EMAIL_FAILED: Gmail SMTP error")
     assert "abcdefghijklmnop" not in result
     assert "***" in result
+
+
+def test_tls_certificate_and_hostname_are_verified():
+    call()
+    context = FakeSMTP.instances[0].context
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_tls_verification_failure_is_reported():
+    def bad_certificate(host, port, timeout=None, context=None):
+        raise ssl.SSLCertVerificationError("certificate verify failed")
+
+    result = call(smtp_factory=bad_certificate)
+    assert result.startswith("EMAIL_FAILED: could not verify the TLS certificate of smtp.gmail.com")
+
+
+@pytest.mark.parametrize(
+    "quit_error",
+    [smtplib.SMTPResponseException(421, b"closing"), smtplib.SMTPServerDisconnected("gone"), TimeoutError()],
+)
+def test_failure_while_closing_after_acceptance_is_still_accepted(quit_error):
+    result = call(smtp_factory=factory(quit_error=quit_error))
+
+    assert result.startswith("EMAIL_ACCEPTED:")
+    smtp = FakeSMTP.instances[0]
+    assert smtp.quit_called and smtp.closed
+
+
+def test_connection_is_closed_after_a_failed_login():
+    error = smtplib.SMTPAuthenticationError(535, b"no")
+    call(smtp_factory=factory(login_error=error))
+    smtp = FakeSMTP.instances[0]
+    assert smtp.quit_called and smtp.closed

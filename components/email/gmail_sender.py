@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 import smtplib
 import socket
+import ssl
 from email.message import EmailMessage
 from email.utils import formataddr
 
@@ -44,6 +45,20 @@ def _failed(reason: str, secret: str = "") -> str:
     if secret:
         reason = reason.replace(secret, "***")
     return f"{FAILED}: {reason}; nothing was sent"
+
+
+def _close_quietly(smtp) -> None:
+    if smtp is None:
+        return
+    try:
+        smtp.quit()
+    except (smtplib.SMTPException, OSError):
+        pass
+    finally:
+        try:
+            smtp.close()
+        except OSError:
+            pass
 
 
 def send_gmail(
@@ -102,10 +117,18 @@ def send_gmail(
         msg["X-Intended-Recipient"] = to
     msg.set_content(final_body)
 
+    # Verify Gmail's certificate and hostname. smtplib's default context verifies neither, which
+    # would let an interceptor capture the app password.
+    tls_context = ssl.create_default_context()
+    smtp = None
     try:
-        with smtp_factory(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS) as smtp:
-            smtp.login(sender, app_password)
-            refused = smtp.send_message(msg, from_addr=sender, to_addrs=[envelope_to])
+        smtp = smtp_factory(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_SECONDS, context=tls_context)
+        smtp.login(sender, app_password)
+        refused = smtp.send_message(msg, from_addr=sender, to_addrs=[envelope_to])
+    except ssl.SSLCertVerificationError:
+        return _failed(f"could not verify the TLS certificate of {SMTP_HOST}")
+    except ssl.SSLError as e:
+        return _failed(f"TLS error with {SMTP_HOST}: {e.reason or type(e).__name__}")
     except smtplib.SMTPAuthenticationError:
         return _failed("Gmail rejected the sign-in; check GMAIL_ADDRESS and GMAIL_APP_PASSWORD")
     except smtplib.SMTPRecipientsRefused:
@@ -118,6 +141,10 @@ def send_gmail(
         return _failed(f"Gmail SMTP error: {type(e).__name__}: {e}", app_password)
     except OSError as e:
         return _failed(f"could not connect to {SMTP_HOST}: {e}", app_password)
+    finally:
+        # The outcome is decided by send_message. A failed QUIT after Gmail accepted the message must
+        # not turn into EMAIL_FAILED, or the agent could send the same email again.
+        _close_quietly(smtp)
 
     if refused:
         return _failed(f"Gmail refused the recipient {envelope_to}")
