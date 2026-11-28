@@ -128,7 +128,8 @@ class Builder:
                 "tool_mode": True,
             },
         )
-        node = {**node, **updated, "tool_mode": True}
+        # The update returns a fresh template; keep the node's own name (e.g. "Analysis Agent").
+        node = {**node, **updated, "tool_mode": True, "display_name": node["display_name"]}
         name, description = tool
         for action in node["template"]["tools_metadata"]["value"]:
             if action["display_name"] == method:
@@ -251,19 +252,20 @@ def build(b: Builder) -> dict:
 
     gmail = b.tool_mode(b.custom("email", "GmailSenderComponent"), "send_email", TOOLS["gmail"])
 
+    # Landscape layout: the main path in the top row, the agents and their tools below.
     nodes = [
-        node("ChatInput", "ChatInput", chat_in, 0, 420),
-        node("Orchestrator", "Agent", orch, 520, 300),
-        node("FinalReply", "FinalReply", final, 1040, 420),
-        node("ChatOutput", "ChatOutput", chat_out, 1480, 420),
-        node("AnalysisAgent", "Agent", analysis, 520, -620),
-        node("SQLDatabase", "SQLComponent", sql, 0, -560),
-        node("ResponseAgent", "Agent", response, 520, 1240),
-        node("GmailSender", "GmailSender", gmail, 0, 1300),
-        note("note-overview", *NOTES["overview"], -620, 300, width=520, height=420),
-        note("note-orchestrator", *NOTES["orchestrator"], 1040, 60, height=220),
-        note("note-analysis", *NOTES["analysis"], 1040, -560, height=220),
-        note("note-response", *NOTES["response"], 1040, 1300, height=220),
+        node("ChatInput", "ChatInput", chat_in, 0, 330),
+        node("Orchestrator", "Agent", orch, 480, 260),
+        node("FinalReply", "FinalReply", final, 960, 330),
+        node("ChatOutput", "ChatOutput", chat_out, 1380, 330),
+        node("SQLDatabase", "SQLComponent", sql, -300, 760),
+        node("AnalysisAgent", "Agent", analysis, 180, 720),
+        node("ResponseAgent", "Agent", response, 840, 720),
+        node("GmailSender", "GmailSender", gmail, 1320, 760),
+        note("note-overview", *NOTES["overview"], -660, 120, width=540, height=600),
+        note("note-orchestrator", *NOTES["orchestrator"], 480, 0, height=200),
+        note("note-analysis", *NOTES["analysis"], -780, 760, height=240),
+        note("note-response", *NOTES["response"], 1800, 760, height=240),
     ]
     by_id = {n["id"]: n["data"]["node"] for n in nodes if n["type"] == "genericNode"}
     edges = [
@@ -279,7 +281,7 @@ def build(b: Builder) -> dict:
         "name": FLOW_NAME,
         "description": "Three agents (Orchestrator, Analysis, Response) with SQL and Gmail tools for a support team.",
         "endpoint_name": ENDPOINT_NAME,
-        "data": {"nodes": nodes, "edges": edges, "viewport": {"x": 420, "y": 330, "zoom": 0.45}},
+        "data": {"nodes": nodes, "edges": edges, "viewport": {"x": 560, "y": 40, "zoom": 0.5}},
     }
 
 

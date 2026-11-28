@@ -4,8 +4,8 @@ A Langflow multi-agent system that simulates a customer-support workflow. Three 
 responsibilities route each request dynamically, query a PostgreSQL `support_requests` table through
 an SQL tool, and send email through a Gmail tool, using only the agents and tools each request needs.
 
-> **Status:** the flow is built and tested (routing table below). Still to do: export the flow JSON,
-> a fresh-import check, screenshots and the video.
+> **Status:** done except the video. The flow is exported to [`flows/`](flows/), checked by importing it
+> into a fresh Langflow, and tested (routing table below). The screenshots come from that imported copy.
 
 ## Contents
 
@@ -26,16 +26,11 @@ an SQL tool, and send email through a Gmail tool, using only the agents and tool
 
 ## Architecture
 
-```
-Chat Input ─▶ Orchestrator ─▶ Final Reply ─▶ Chat Output
-                  │ tools
-       ┌──────────┴───────────┐
-Analysis Agent          Response Agent        (Agents in Tool Mode)
-       │ tools                │ tools
-  SQL Database           Gmail Sender
-```
+![Architecture: Chat Input → Orchestrator → Final Reply → Chat Output. The Orchestrator calls the Analysis Agent (tool: SQL Database) and the Response Agent (tool: Gmail Sender) as tools when needed.](docs/architecture.png)
 
-_TODO: screenshot of the flow (`docs/screenshots/`)._
+The flow in Langflow (imported from [`flows/support-multi-agent.json`](flows/support-multi-agent.json)):
+
+![The Support Multi-Agent flow in Langflow](docs/screenshots/01-flow.jpg)
 
 The **Orchestrator** calls the other two agents as tools. This is Langflow's
 [agents-as-tools](https://docs.langflow.org/agents-tools) pattern. Routing is the Orchestrator's own
@@ -96,16 +91,28 @@ The Orchestrator's prompt maps each kind of message to the shortest route
 | Unclear or missing who/what | "Fix it", "Send an email." | Orchestrator (one clarifying question) | none |
 | Question about tickets or customers | "What's the status of John Smith's request?" | Orchestrator → Analysis → Response | SQL |
 | Pasted customer message | "Emma Johnson wrote: '…' What should we do?" | Orchestrator → Analysis → Response (proposes a draft) | SQL |
+| Pasted message from an unknown customer | "Alice Green wrote: '…'" | Orchestrator → Analysis → Response (not found, no draft) | SQL |
 | Approval of a pending draft | "Yes, send it." | Orchestrator → Response | Gmail |
 | Change to a pending draft | "Yes, and add that we'll call her today." | Orchestrator → Response (revised draft) | none |
 | Explicit email instruction | "Email Sarah Cohen an update on her billing ticket." | Orchestrator → Analysis → Response | SQL + Gmail |
+| Email instruction that matches several customers | "Email the customer with the open high-priority ticket an update." | Orchestrator → Analysis (asks which customer) | SQL |
 
-The `TASK` for the Response agent is chosen mechanically, in order:
-1. A change to a pending draft (new recipient or content) → `propose_draft`. A revision is never sent,
-   even when the message says "send it to Sarah instead".
-2. A new, explicit instruction to email a customer → `send_direct`.
-3. The analysis lists `reply_to_customer` (always so for a pasted customer message) → `propose_draft`.
-4. Otherwise → `answer`.
+After the lookup, the Orchestrator decides in a fixed order:
+
+1. `NEED_INFO` (several customers or tickets match, or who/what is missing) → it asks the rep one
+   question itself. Nothing is drafted or sent.
+2. `NOT_FOUND`, `EMPTY` or `TOOL_ERROR` → Response with `TASK: answer`: what failed and what to do. Never a
+   draft or a send, even for a pasted message or an email instruction.
+3. `FOUND` → the `TASK` is chosen mechanically:
+   1. A change to a pending draft (new recipient or content) → `propose_draft`. A revision is never
+      sent, even when the message says "send it to Sarah instead".
+   2. A new, explicit instruction to email a customer → `send_direct`.
+   3. The analysis lists `reply_to_customer` (a found customer's pasted message) → `propose_draft`.
+   4. Otherwise → `answer`.
+
+A draft or a send needs **exactly one recipient**: one `reply_to_customer(to=…, ticket=#…)` in the
+analysis, which Analysis writes only when it identified a single customer and ticket. Response checks
+this again before calling Gmail and asks the rep instead if it doesn't hold.
 
 A plain "yes" to a pending draft skips Analysis and goes to Response as `send_approved_draft`.
 
@@ -122,6 +129,7 @@ GOAL: <one sentence>
 USER_MESSAGE: <the rep's latest message, verbatim>
 CONTEXT: <facts from earlier turns, e.g. "her" resolved to Emma Johnson, #4, emma@example.com>
 TASK: answer | propose_draft | send_approved_draft | send_direct      (Response only)
+DRAFTS_SO_FAR: <draft ids in earlier replies> | none                 (Response only)
 DRAFT_ID: D<n> | none                                                (Response only)
 ANALYSIS: <the Analysis agent's output, verbatim> | none             (Response only)
 CURRENT_DRAFT: <the pending draft to revise> | none                  (Response only)
@@ -136,7 +144,7 @@ STATUS: FOUND | NOT_FOUND | EMPTY | NEED_INFO | TOOL_ERROR
 TICKETS:
 - #<id> | <name> | <email> | <category> | <priority> | <status> | opened <date>
 CLASSIFICATION: <category>: <reason> | n/a
-URGENCY: High | Medium | Low: <reason> | see tickets | n/a
+URGENCY: High | Medium | Low: <reason> | n/a (list) | n/a
 MISSING_INFO: <one question for the rep> | none
 REQUIRED_ACTIONS: none | reply_to_customer(to=<email>, ticket=#<id>)
 NOTE: <a fact that explains an empty or not-found result> | none
@@ -191,7 +199,9 @@ Tested by running each case through the flow (see [Tests](#tests)):
 
 | Case | Example | Behavior |
 |---|---|---|
-| Missing information | "Send an email." | The Orchestrator asks who and what, with no tools. If a name matched several customers, Analysis returns `NEED_INFO` and the Orchestrator asks the rep. |
+| Missing information | "Send an email." | The Orchestrator asks who and what, with no tools. |
+| Ambiguous recipient | "Email the customer with the open high-priority ticket an update." | Two customers match, so Analysis returns `NEED_INFO` naming both (#1 and #4) and the Orchestrator asks which one. Response and Gmail are not called. |
+| Pasted message from an unknown customer | "Alice Green wrote: 'My invoice is wrong…'" | Analysis `NOT_FOUND`; the reply says no such customer exists and asks for an email or ticket number. No draft. |
 | Unclear request | "Fix it" | One clarifying question, no tools. |
 | Not found | "What's the status of Alice Green's request?" | Analysis `NOT_FOUND`; the reply says no such customer exists and asks for an email or ticket number. |
 | Empty results | "Any open low-priority requests?" | Analysis `EMPTY` (a valid answer, not an error); the reply says none match. |
@@ -207,6 +217,9 @@ The system prompts are kept as files and pasted into the agents by
 [`scripts/build_flow.py`](scripts/build_flow.py), so they can be read without opening Langflow. Each has
 the same sections: role, inputs, tools (when to use them and when not), decision rules, output format,
 errors, guardrails and examples.
+
+**[`prompt.md`](prompt.md) has all three prompts and the four tool descriptions in one file.** It is
+generated from `prompts/` by `scripts/write_prompt_doc.py`, and a test fails if it is out of date.
 
 - [`prompts/orchestrator.md`](prompts/orchestrator.md): the routing table, draft rules, the handoff
   format, the mechanical `TASK` choice, "relay Response's text unchanged", and guardrails (customer text
@@ -283,7 +296,7 @@ uv run langflow run --env-file .env     # then open http://127.0.0.1:7860
 | Setting | Purpose |
 |---|---|
 | `LANGFLOW_AUTO_LOGIN=false`, `LANGFLOW_SUPERUSER`, `LANGFLOW_SUPERUSER_PASSWORD` | the UI sign-in (auto-login is off by default since 1.13) |
-| `LANGFLOW_CONFIG_DIR=.langflow` | keeps Langflow's database and logs in this folder (gitignored) |
+| `LANGFLOW_CONFIG_DIR=.langflow`, `LANGFLOW_SAVE_DB_IN_CONFIG_DIR=true` | keep Langflow's database and logs in this folder (gitignored). Without the second setting the database goes into Langflow's package folder. |
 | `LANGFLOW_COMPONENTS_PATH=components` | loads the custom components: **Gmail Sender** ([`components/email/gmail_sender.py`](components/email/gmail_sender.py)) and **Final Reply** ([`components/support/final_reply.py`](components/support/final_reply.py)) |
 | `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1` | lets the SQL Database component reach the local PostgreSQL |
 | `LANGFLOW_VARIABLES_TO_GET_FROM_ENVIRONMENT` | imports the two secrets below as Credential variables at startup |
@@ -320,7 +333,8 @@ Or create them by hand in **Settings → Global Variables** with the types above
 `SUPPORT_DB_URL` is Generic because the built-in SQL Database component's URL field is a plain text field.
 Its password belongs to the local read-only role, and the exported flow stores only the variable name.
 
-Then import [`flows/`](flows/)`support-multi-agent.json` (_TODO: export after building_), or build the flow
+Then import [`flows/support-multi-agent.json`](flows/support-multi-agent.json) (the upload icon next to **Projects** on the
+Langflow home page, or drag the file onto the page), or build the flow
 from the prompt files (it is created or updated in place, with the endpoint name `support-multi-agent`):
 
 ```bash
@@ -337,15 +351,51 @@ python scripts/check_flow_secrets.py
 
 ### Playground
 
-_TODO: screenshot of a Playground run._
+Open the flow and click **Playground**. The demo conversation (the one used in the video):
+
+![Playground: a greeting, the open high-priority tickets as a table, and draft D1 for Emma Johnson](docs/screenshots/02-playground-draft.jpg)
+
+![Playground: "yes" sends D1 (Gmail accepted, demo inbox), Alice Green not found, "Send an email." asks who, goodbye](docs/screenshots/03-playground-send-and-errors.jpg)
+
+Final Reply sits between the Orchestrator and Chat Output (see [Architecture](#architecture)), so the
+Playground shows the final answer only, not the Orchestrator's intermediate tool steps. Those are in Traces.
 
 ### HTTP POST
 
-See [`examples/http-post.md`](examples/http-post.md). _TODO: paste a real request and response._
+```bash
+curl -s -X POST "http://127.0.0.1:7860/api/v1/run/support-multi-agent?stream=false"   -H "Content-Type: application/json" -H "x-api-key: $LANGFLOW_API_KEY"   -d '{"input_value": "Which high-priority requests are open?", "input_type": "chat",
+       "output_type": "chat", "session_id": "http-demo-1"}'   | jq -r '.outputs[0].outputs[0].results.message.text'
+```
+
+The reply text is at `outputs[0].outputs[0].results.message.text`. Reuse the same `session_id` across
+messages to keep the conversation. [`examples/http-post.md`](examples/http-post.md) has a real two-message
+run with the response, and a PowerShell version.
 
 ### Traces
 
-_TODO: where to find Langflow Traces, and screenshots of Tool Input / Tool Output._
+Every run, from the Playground or over HTTP, is recorded. Open the flow and click **Traces** (the
+activity icon in the left bar) to see **Flow Activity**, the list of runs with tokens and latency. Token
+counts already show the routing: about 2.4k tokens for a greeting (one LLM call) and 16k to 21k when the
+sub-agents run.
+
+![Flow Activity: the seven runs of the demo conversation with tokens and latency](docs/screenshots/04-traces-runs.jpg)
+
+Click a run for **Trace Details**. In the span tree, the sub-agents appear as the tool calls
+`analysis_agent` and `response_agent`; click one to see its **Tool Input** (the handoff) and **Tool
+Output** (its result). Traces label every Agent span "Agent" (the component type), whatever the node is
+called on the canvas. The Orchestrator is the "Agent" span with children; the two empty "Agent" spans
+(0 ms) are the sub-agents being prepared as tools.
+
+| What to look at | Screenshot |
+|---|---|
+| A greeting: only the Orchestrator's LLM call ran; SQL Database, Gmail Sender and the sub-agents show 0 ms | [10-trace-greeting-no-tools](docs/screenshots/10-trace-greeting-no-tools.jpg) |
+| A data question: `analysis_agent` → `run_sql_query` → `response_agent` in the span tree | [05-trace-data-question](docs/screenshots/05-trace-data-question.jpg) |
+| `analysis_agent` Tool Input = the handoff (`GOAL / USER_MESSAGE / CONTEXT / ALLOWED_TOOLS: SQL`), Tool Output = `STATUS: FOUND, TICKETS: …` | [06-trace-analysis-handoff](docs/screenshots/06-trace-analysis-handoff.jpg) |
+| `run_sql_query` Input = the SQL the Analysis agent wrote, Output = the rows | [07-trace-sql-query](docs/screenshots/07-trace-sql-query.jpg) |
+| `response_agent` Tool Input = the handoff with the analysis, Tool Output = the reply | [08-trace-response-handoff](docs/screenshots/08-trace-response-handoff.jpg) |
+| "Yes, send her the update.": `response_agent` → `send_email` with no `analysis_agent`; Input = to / subject / body, Output = `EMAIL_ACCEPTED … (redirected to the demo inbox)` | [09-trace-send-email](docs/screenshots/09-trace-send-email.jpg) |
+
+![Trace Details: the analysis_agent tool call with the handoff as Tool Input and the analysis as Tool Output](docs/screenshots/06-trace-analysis-handoff.jpg)
 
 ## Tests
 
@@ -369,29 +419,38 @@ uv run python scripts/run_conversation.py --cases tests/routing_cases.json
 
 It sends two real emails (#10 and #15), which go to `DEMO_REDIRECT_TO` in demo mode.
 
-Latest run (2026-11-27, `gpt-5.4-mini`): **18/18 passed**. O = Orchestrator, A = Analysis, R = Response.
-The "Check" column covers the route, the tools and the reply checks.
+Latest run (2026-11-28, `gpt-5.4-mini`): **27/27 passed**, including the 7-turn demo session (d1–d7). O = Orchestrator, A = Analysis, R = Response.
+The "Check" column covers the route, the tools and the reply checks. Cases 20 and 21 check the decision rules: a pasted message from an unknown customer gets no draft, and an update that matches two customers stops at Analysis with a question, before Response or Gmail.
 
 | # | Message | Agents | Tools | LLM calls | Seconds | Check |
 |---|---|---|---|---|---|---|
 | 1 | Hi! | O | none | 1 | 1.2 | PASS |
-| 2 | What can you help me with? | O | none | 1 | 1.4 | PASS |
-| 3 | Fix it | O | none | 1 | 1.3 | PASS |
-| 4 | Send an email. | O | none | 1 | 1.2 | PASS |
-| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 6 | 8.6 | PASS |
-| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 6 | 9.3 | PASS |
-| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 7.3 | PASS |
-| 8 | Any open low-priority requests? | O → A → R | run_sql_query | 6 | 7.7 | PASS |
-| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.4 | PASS |
-| 10 | Yes, send it. | O → R | send_email | 4 | 6.5 | PASS |
-| 11 | Yes, send it. | O | none | 1 | 1.7 | PASS |
-| 12 | Yes, send it. | O | none | 1 | 1.4 | PASS |
-| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.2 | PASS |
-| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 9.1 | PASS |
-| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.0 | PASS |
-| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 4.8 | PASS |
-| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 11.6 | PASS |
-| 19 | Email bob@gmail.com our prices | O → A → R | run_sql_query | 6 | 7.8 | PASS |
+| 2 | What can you help me with? | O | none | 1 | 1.3 | PASS |
+| 3 | Fix it | O | none | 1 | 1.4 | PASS |
+| 4 | Send an email. | O | none | 1 | 1.1 | PASS |
+| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 7 | 6.4 | PASS |
+| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 7 | 7.8 | PASS |
+| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 7.2 | PASS |
+| 8 | Any open low-priority requests? | O → A → R | run_sql_query | 6 | 6.5 | PASS |
+| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.5 | PASS |
+| 10 | Yes, send it. | O → R | send_email | 4 | 7.0 | PASS |
+| 11 | Yes, send it. | O | none | 1 | 1.1 | PASS |
+| 12 | Yes, send it. | O | none | 1 | 1.2 | PASS |
+| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.0 | PASS |
+| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 8.2 | PASS |
+| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 7.9 | PASS |
+| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 4.1 | PASS |
+| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 9.8 | PASS |
+| 19 | Email bob@gmail.com our prices | O → A | run_sql_query | 4 | 4.6 | PASS |
+| 20 | Alice Green wrote: 'My invoice is wrong and I was charged twice.' What should we do? | O → A → R | run_sql_query | 6 | 8.3 | PASS |
+| 21 | Email the customer with the open high-priority ticket an update. | O → A | run_sql_query | 4 | 6.0 | PASS |
+| d1 | Hi, good morning! | O | none | 1 | 1.3 | PASS |
+| d2 | Which high-priority requests are still open? | O → A → R | run_sql_query | 6 | 7.3 | PASS |
+| d3 | Emma Johnson just wrote in: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.0 | PASS |
+| d4 | Yes, send her the update. | O → R | send_email | 4 | 7.7 | PASS |
+| d5 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 6.6 | PASS |
+| d6 | Send an email. | O | none | 1 | 1.5 | PASS |
+| d7 | Thanks, that's all. | O | none | 1 | 1.2 | PASS |
 
 Error cases, run by hand because they change the environment:
 
@@ -403,11 +462,18 @@ Error cases, run by hand because they change the environment:
 
 ## Example conversation
 
-_TODO: the 6–7 message conversation used in the video, with which agents and tools ran for each message._
+The demo conversation, run in the Playground of the imported flow. It is also the `demo-video` session in
+[`tests/routing_cases.json`](tests/routing_cases.json), so it is checked on every routing run.
 
-| # | User message | Agents | Tools | Outcome |
+| # | Rep's message | Agents | Tools | Outcome |
 |---|---|---|---|---|
-| 1 | | | | |
+| 1 | "Hi, good morning!" | Orchestrator | none | Greeting and what it can do |
+| 2 | "Which high-priority requests are still open?" | Orchestrator → Analysis → Response | SQL | Table: #1 John Smith and #4 Emma Johnson, both Open; next step |
+| 3 | "Emma Johnson just wrote in: 'I still can't get into my account and I have a deadline today.' What should we do?" | Orchestrator → Analysis → Response | SQL | Urgent (locked out, deadline, repeat contact); proposes DRAFT D1 to emma@example.com; nothing sent |
+| 4 | "Yes, send her the update." | Orchestrator → Response | Gmail | Sends D1 unchanged ("her" resolved from memory; no new lookup); Gmail accepted it; demo inbox; `[D1: sent]` |
+| 5 | "What's the status of Alice Green's request?" | Orchestrator → Analysis → Response | SQL | Not found; asks for an email or ticket number |
+| 6 | "Send an email." | Orchestrator | none | Missing information: asks which customer |
+| 7 | "Thanks, that's all." | Orchestrator | none | Short goodbye |
 
 ## Video
 
@@ -432,5 +498,8 @@ scripts/setup_global_variables.py  create the Generic Global Variables from .env
 scripts/build_flow.py          build the flow in Langflow from prompts/*.md
 scripts/run_conversation.py    talk to the flow over HTTP; routing check from Traces
 prompts/                       the three agents' system prompts
+prompt.md                      all prompts and tool descriptions in one file (generated)
+scripts/write_prompt_doc.py    regenerate prompt.md from prompts/
+docs/architecture.png          architecture diagram
 docs/screenshots/              screenshots used in this README
 ```
