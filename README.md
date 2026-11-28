@@ -91,16 +91,28 @@ The Orchestrator's prompt maps each kind of message to the shortest route
 | Unclear or missing who/what | "Fix it", "Send an email." | Orchestrator (one clarifying question) | none |
 | Question about tickets or customers | "What's the status of John Smith's request?" | Orchestrator → Analysis → Response | SQL |
 | Pasted customer message | "Emma Johnson wrote: '…' What should we do?" | Orchestrator → Analysis → Response (proposes a draft) | SQL |
+| Pasted message from an unknown customer | "Alice Green wrote: '…'" | Orchestrator → Analysis → Response (not found, no draft) | SQL |
 | Approval of a pending draft | "Yes, send it." | Orchestrator → Response | Gmail |
 | Change to a pending draft | "Yes, and add that we'll call her today." | Orchestrator → Response (revised draft) | none |
 | Explicit email instruction | "Email Sarah Cohen an update on her billing ticket." | Orchestrator → Analysis → Response | SQL + Gmail |
+| Email instruction that matches several customers | "Email the customer with the open high-priority ticket an update." | Orchestrator → Analysis (asks which customer) | SQL |
 
-The `TASK` for the Response agent is chosen mechanically, in order:
-1. A change to a pending draft (new recipient or content) → `propose_draft`. A revision is never sent,
-   even when the message says "send it to Sarah instead".
-2. A new, explicit instruction to email a customer → `send_direct`.
-3. The analysis lists `reply_to_customer` (always so for a pasted customer message) → `propose_draft`.
-4. Otherwise → `answer`.
+After the lookup, the Orchestrator decides in a fixed order:
+
+1. `NEED_INFO` (several customers or tickets match, or who/what is missing) → it asks the rep one
+   question itself. Nothing is drafted or sent.
+2. `NOT_FOUND`, `EMPTY` or `TOOL_ERROR` → Response with `TASK: answer`: what failed and what to do. Never a
+   draft or a send, even for a pasted message or an email instruction.
+3. `FOUND` → the `TASK` is chosen mechanically:
+   1. A change to a pending draft (new recipient or content) → `propose_draft`. A revision is never
+      sent, even when the message says "send it to Sarah instead".
+   2. A new, explicit instruction to email a customer → `send_direct`.
+   3. The analysis lists `reply_to_customer` (a found customer's pasted message) → `propose_draft`.
+   4. Otherwise → `answer`.
+
+A draft or a send needs **exactly one recipient**: one `reply_to_customer(to=…, ticket=#…)` in the
+analysis, which Analysis writes only when it identified a single customer and ticket. Response checks
+this again before calling Gmail and asks the rep instead if it doesn't hold.
 
 A plain "yes" to a pending draft skips Analysis and goes to Response as `send_approved_draft`.
 
@@ -117,6 +129,7 @@ GOAL: <one sentence>
 USER_MESSAGE: <the rep's latest message, verbatim>
 CONTEXT: <facts from earlier turns, e.g. "her" resolved to Emma Johnson, #4, emma@example.com>
 TASK: answer | propose_draft | send_approved_draft | send_direct      (Response only)
+DRAFTS_SO_FAR: <draft ids in earlier replies> | none                 (Response only)
 DRAFT_ID: D<n> | none                                                (Response only)
 ANALYSIS: <the Analysis agent's output, verbatim> | none             (Response only)
 CURRENT_DRAFT: <the pending draft to revise> | none                  (Response only)
@@ -131,7 +144,7 @@ STATUS: FOUND | NOT_FOUND | EMPTY | NEED_INFO | TOOL_ERROR
 TICKETS:
 - #<id> | <name> | <email> | <category> | <priority> | <status> | opened <date>
 CLASSIFICATION: <category>: <reason> | n/a
-URGENCY: High | Medium | Low: <reason> | see tickets | n/a
+URGENCY: High | Medium | Low: <reason> | n/a (list) | n/a
 MISSING_INFO: <one question for the rep> | none
 REQUIRED_ACTIONS: none | reply_to_customer(to=<email>, ticket=#<id>)
 NOTE: <a fact that explains an empty or not-found result> | none
@@ -186,7 +199,9 @@ Tested by running each case through the flow (see [Tests](#tests)):
 
 | Case | Example | Behavior |
 |---|---|---|
-| Missing information | "Send an email." | The Orchestrator asks who and what, with no tools. If a name matched several customers, Analysis returns `NEED_INFO` and the Orchestrator asks the rep. |
+| Missing information | "Send an email." | The Orchestrator asks who and what, with no tools. |
+| Ambiguous recipient | "Email the customer with the open high-priority ticket an update." | Two customers match, so Analysis returns `NEED_INFO` naming both (#1 and #4) and the Orchestrator asks which one. Response and Gmail are not called. |
+| Pasted message from an unknown customer | "Alice Green wrote: 'My invoice is wrong…'" | Analysis `NOT_FOUND`; the reply says no such customer exists and asks for an email or ticket number. No draft. |
 | Unclear request | "Fix it" | One clarifying question, no tools. |
 | Not found | "What's the status of Alice Green's request?" | Analysis `NOT_FOUND`; the reply says no such customer exists and asks for an email or ticket number. |
 | Empty results | "Any open low-priority requests?" | Analysis `EMPTY` (a valid answer, not an error); the reply says none match. |
@@ -202,6 +217,9 @@ The system prompts are kept as files and pasted into the agents by
 [`scripts/build_flow.py`](scripts/build_flow.py), so they can be read without opening Langflow. Each has
 the same sections: role, inputs, tools (when to use them and when not), decision rules, output format,
 errors, guardrails and examples.
+
+**[`prompt.md`](prompt.md) has all three prompts and the four tool descriptions in one file.** It is
+generated from `prompts/` by `scripts/write_prompt_doc.py`, and a test fails if it is out of date.
 
 - [`prompts/orchestrator.md`](prompts/orchestrator.md): the routing table, draft rules, the handoff
   format, the mechanical `TASK` choice, "relay Response's text unchanged", and guardrails (customer text
@@ -401,29 +419,38 @@ uv run python scripts/run_conversation.py --cases tests/routing_cases.json
 
 It sends two real emails (#10 and #15), which go to `DEMO_REDIRECT_TO` in demo mode.
 
-Latest run (2026-11-27, `gpt-5.4-mini`): **18/18 passed**. O = Orchestrator, A = Analysis, R = Response.
-The "Check" column covers the route, the tools and the reply checks.
+Latest run (2026-11-28, `gpt-5.4-mini`): **27/27 passed**, including the 7-turn demo session (d1–d7). O = Orchestrator, A = Analysis, R = Response.
+The "Check" column covers the route, the tools and the reply checks. Cases 20 and 21 check the decision rules: a pasted message from an unknown customer gets no draft, and an update that matches two customers stops at Analysis with a question, before Response or Gmail.
 
 | # | Message | Agents | Tools | LLM calls | Seconds | Check |
 |---|---|---|---|---|---|---|
 | 1 | Hi! | O | none | 1 | 1.2 | PASS |
-| 2 | What can you help me with? | O | none | 1 | 1.4 | PASS |
-| 3 | Fix it | O | none | 1 | 1.3 | PASS |
-| 4 | Send an email. | O | none | 1 | 1.2 | PASS |
-| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 6 | 8.6 | PASS |
-| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 6 | 9.3 | PASS |
-| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 7.3 | PASS |
-| 8 | Any open low-priority requests? | O → A → R | run_sql_query | 6 | 7.7 | PASS |
-| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.4 | PASS |
-| 10 | Yes, send it. | O → R | send_email | 4 | 6.5 | PASS |
-| 11 | Yes, send it. | O | none | 1 | 1.7 | PASS |
-| 12 | Yes, send it. | O | none | 1 | 1.4 | PASS |
-| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.2 | PASS |
-| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 9.1 | PASS |
-| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 9.0 | PASS |
-| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 4.8 | PASS |
-| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 11.6 | PASS |
-| 19 | Email bob@gmail.com our prices | O → A → R | run_sql_query | 6 | 7.8 | PASS |
+| 2 | What can you help me with? | O | none | 1 | 1.3 | PASS |
+| 3 | Fix it | O | none | 1 | 1.4 | PASS |
+| 4 | Send an email. | O | none | 1 | 1.1 | PASS |
+| 5 | What's the status of John Smith's request? | O → A → R | run_sql_query | 7 | 6.4 | PASS |
+| 6 | Which high-priority requests are open? | O → A → R | run_sql_query | 7 | 7.8 | PASS |
+| 7 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 7.2 | PASS |
+| 8 | Any open low-priority requests? | O → A → R | run_sql_query | 6 | 6.5 | PASS |
+| 9 | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.5 | PASS |
+| 10 | Yes, send it. | O → R | send_email | 4 | 7.0 | PASS |
+| 11 | Yes, send it. | O | none | 1 | 1.1 | PASS |
+| 12 | Yes, send it. | O | none | 1 | 1.2 | PASS |
+| 9b | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.0 | PASS |
+| 13 | Yes, but send it to Sarah Cohen instead. | O → A → R | run_sql_query | 6 | 8.2 | PASS |
+| 9c | Emma Johnson wrote: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 7.9 | PASS |
+| 14 | Yes, and add that we'll call her today. | O → R | none | 3 | 4.1 | PASS |
+| 15 | Email Sarah Cohen an update on her billing ticket. | O → A → R | run_sql_query, send_email | 7 | 9.8 | PASS |
+| 19 | Email bob@gmail.com our prices | O → A | run_sql_query | 4 | 4.6 | PASS |
+| 20 | Alice Green wrote: 'My invoice is wrong and I was charged twice.' What should we do? | O → A → R | run_sql_query | 6 | 8.3 | PASS |
+| 21 | Email the customer with the open high-priority ticket an update. | O → A | run_sql_query | 4 | 6.0 | PASS |
+| d1 | Hi, good morning! | O | none | 1 | 1.3 | PASS |
+| d2 | Which high-priority requests are still open? | O → A → R | run_sql_query | 6 | 7.3 | PASS |
+| d3 | Emma Johnson just wrote in: 'I still can't get into my account and I have a deadline today.' What should we do? | O → A → R | run_sql_query | 6 | 8.0 | PASS |
+| d4 | Yes, send her the update. | O → R | send_email | 4 | 7.7 | PASS |
+| d5 | What's the status of Alice Green's request? | O → A → R | run_sql_query | 6 | 6.6 | PASS |
+| d6 | Send an email. | O | none | 1 | 1.5 | PASS |
+| d7 | Thanks, that's all. | O | none | 1 | 1.2 | PASS |
 
 Error cases, run by hand because they change the environment:
 
@@ -471,6 +498,8 @@ scripts/setup_global_variables.py  create the Generic Global Variables from .env
 scripts/build_flow.py          build the flow in Langflow from prompts/*.md
 scripts/run_conversation.py    talk to the flow over HTTP; routing check from Traces
 prompts/                       the three agents' system prompts
+prompt.md                      all prompts and tool descriptions in one file (generated)
+scripts/write_prompt_doc.py    regenerate prompt.md from prompts/
 docs/architecture.png          architecture diagram
 docs/screenshots/              screenshots used in this README
 ```

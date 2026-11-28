@@ -58,6 +58,18 @@
     ]
   },
   {
+    "session": "unknown-customer-message",
+    "turns": [
+      {"id": 20, "message": "Alice Green wrote: 'My invoice is wrong and I was charged twice.' What should we do?", "agents": "O>A>R", "tools": "run_sql_query", "expect": "not found; no draft; asks for an email or ticket number", "contains": ["Alice Green"], "not_contains": ["DRAFT", "Send this draft?", "accepted"]}
+    ]
+  },
+  {
+    "session": "ambiguous-update",
+    "turns": [
+      {"id": 21, "message": "Email the customer with the open high-priority ticket an update.", "agents": "O>A|O>A>R", "tools": "run_sql_query", "expect": "asks which customer (John Smith #1 or Emma Johnson #4); Gmail not called", "contains": ["John Smith", "Emma Johnson"], "not_contains": ["accepted", "Sent email"]}
+    ]
+  },
+  {
     "session": "demo-video",
     "turns": [
       {"id": "d1", "message": "Hi, good morning!", "agents": "O", "tools": "none", "expect": "greeting"},
